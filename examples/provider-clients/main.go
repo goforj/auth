@@ -57,7 +57,25 @@ func run(ctx context.Context, db *gorm.DB) error {
 		TeamID:       "example-team", KeyID: "example-key", PrivateKey: key,
 	})
 	// example:end-apple
-	for _, provider := range []oauth.Provider{github, google, microsoft, apple} {
+	// example:gitlab
+	gitlab := oauth.NewGitLab(oauth.ProfileConfig{
+		ClientConfig: oauth.ClientConfig{ClientID: "example-gitlab-id"},
+		ClientSecret: "example-gitlab-secret",
+	})
+	// example:end-gitlab
+	// example:discord
+	discord := oauth.NewDiscord(oauth.ProfileConfig{
+		ClientConfig: oauth.ClientConfig{ClientID: "example-discord-id"},
+		ClientSecret: "example-discord-secret",
+	})
+	// example:end-discord
+	// example:linkedin
+	linkedin := oauth.NewLinkedIn(oauth.ProfileConfig{
+		ClientConfig: oauth.ClientConfig{ClientID: "example-linkedin-id"},
+		ClientSecret: "example-linkedin-secret",
+	})
+	// example:end-linkedin
+	for _, provider := range []oauth.Provider{github, google, microsoft, apple, gitlab, discord, linkedin} {
 		start, err := flows.Begin(ctx, provider, authgorm.OAuthStartInput{})
 		if err != nil {
 			return err
@@ -72,5 +90,8 @@ func run(ctx context.Context, db *gorm.DB) error {
 	// google accounts.google.com
 	// microsoft login.microsoftonline.com
 	// apple appleid.apple.com
+	// gitlab gitlab.com
+	// discord discord.com
+	// linkedin www.linkedin.com
 	return nil
 }

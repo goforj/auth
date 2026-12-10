@@ -134,7 +134,7 @@ go run ./examples/browser-session         # Create, authenticate, rotate, and re
 | **Provider accounts** | [NewOAuth](#api-oauth-newoauth) · [Begin](#api-begin-link-begin) · [Complete](#api-complete-link-complete) · [Identities](#api-connections-identities) · [Unlink](#api-unlink-unlink) |
 | **Access credentials** | [NewAccessTokens](#api-signer-newaccesstokens) · [Sign](#api-access-sign) · [Store.Authenticate](#api-access-store-authenticate) |
 | **Session storage** | [gormsession.New](#api-create-session-gormsession-new) · [Create](#api-create-session-create) · [Rotate](#api-rotate-rotate) |
-| **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) |
+| **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) · [NewGitLab](#api-gitlab-newgitlab) · [NewDiscord](#api-discord-newdiscord) · [NewLinkedIn](#api-linkedin-newlinkedin) |
 
 ## Password login
 
@@ -462,10 +462,10 @@ fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
 
 ## Built-in OAuth clients
 
-Choose the client for your registered provider, then pass it to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
+Choose GitHub, Google, Microsoft, Apple, GitLab.com, Discord, or LinkedIn. Pass its client to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
 
 <details>
-<summary>Configuration for GitHub, Google, Microsoft, and Apple</summary>
+<summary>Provider configuration examples</summary>
 
 <a name="api-github-newgithub"></a>
 
@@ -510,6 +510,45 @@ Load the P-256 key for your Apple service. Apple's default callback uses a form 
 apple := oauth.NewApple(oauth.AppleConfig{
 	ClientConfig: oauth.ClientConfig{ClientID: "example-apple-service"},
 	TeamID:       "example-team", KeyID: "example-key", PrivateKey: key,
+})
+```
+
+<a name="api-gitlab-newgitlab"></a>
+
+### NewGitLab
+
+Register an application on GitLab.com with the `openid`, `profile`, and `email` scopes. GitLab may omit a private email address. [GitLab identity claims](https://docs.gitlab.com/integration/openid_connect_provider/)
+
+```go
+gitlab := oauth.NewGitLab(oauth.ProfileConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-gitlab-id"},
+	ClientSecret: "example-gitlab-secret",
+})
+```
+
+<a name="api-discord-newdiscord"></a>
+
+### NewDiscord
+
+Register the callback URL in your Discord application. The client requests `identify` and `email` and uses the Discord user ID for linking. [Discord OAuth2](https://docs.discord.com/developers/topics/oauth2)
+
+```go
+discord := oauth.NewDiscord(oauth.ProfileConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-discord-id"},
+	ClientSecret: "example-discord-secret",
+})
+```
+
+<a name="api-linkedin-newlinkedin"></a>
+
+### NewLinkedIn
+
+Enable **Sign In with LinkedIn using OpenID Connect** for the application. LinkedIn may omit the member's email. [LinkedIn app setup](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2)
+
+```go
+linkedin := oauth.NewLinkedIn(oauth.ProfileConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-linkedin-id"},
+	ClientSecret: "example-linkedin-secret",
 })
 ```
 

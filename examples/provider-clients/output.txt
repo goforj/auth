@@ -2,3 +2,6 @@ github github.com
 google accounts.google.com
 microsoft login.microsoftonline.com
 apple appleid.apple.com
+gitlab gitlab.com
+discord discord.com
+linkedin www.linkedin.com

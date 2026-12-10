@@ -226,10 +226,10 @@ Replace the current refresh credential and send the successor after the write su
 
 ## Built-in OAuth clients
 
-Choose the client for your registered provider, then pass it to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
+Choose GitHub, Google, Microsoft, Apple, GitLab.com, Discord, or LinkedIn. Pass its client to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
 
 <details>
-<summary>Configuration for GitHub, Google, Microsoft, and Apple</summary>
+<summary>Provider configuration examples</summary>
 
 ### NewGitHub
 
@@ -248,6 +248,24 @@ Choose the client for your registered provider, then pass it to `Begin`. The run
 Load the P-256 key for your Apple service. Apple's default callback uses a form POST. [Form POST continuation](authweb/oauth_form_post.go)
 
 {{apple}}
+
+### NewGitLab
+
+Register an application on GitLab.com with the `openid`, `profile`, and `email` scopes. GitLab may omit a private email address. [GitLab identity claims](https://docs.gitlab.com/integration/openid_connect_provider/)
+
+{{gitlab}}
+
+### NewDiscord
+
+Register the callback URL in your Discord application. The client requests `identify` and `email` and uses the Discord user ID for linking. [Discord OAuth2](https://docs.discord.com/developers/topics/oauth2)
+
+{{discord}}
+
+### NewLinkedIn
+
+Enable **Sign In with LinkedIn using OpenID Connect** for the application. LinkedIn may omit the member's email. [LinkedIn app setup](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2)
+
+{{linkedin}}
 
 </details>
 

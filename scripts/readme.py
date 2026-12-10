@@ -31,6 +31,9 @@ sections = (
     ("Built-in OAuth clients", "provider-clients", "google", ("NewGoogle",)),
     ("Built-in OAuth clients", "provider-clients", "microsoft", ("NewMicrosoft",)),
     ("Built-in OAuth clients", "provider-clients", "apple", ("NewApple",)),
+    ("Built-in OAuth clients", "provider-clients", "gitlab", ("NewGitLab",)),
+    ("Built-in OAuth clients", "provider-clients", "discord", ("NewDiscord",)),
+    ("Built-in OAuth clients", "provider-clients", "linkedin", ("NewLinkedIn",)),
 )
 
 

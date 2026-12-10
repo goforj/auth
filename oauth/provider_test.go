@@ -25,6 +25,9 @@ func TestBuiltInAuthorizationURLs(t *testing.T) {
 		{"google", "openid profile email", "https://accounts.google.com/o/oauth2/v2/auth", NewGoogle(GoogleConfig{ClientConfig: ClientConfig{ClientID: "client"}, ClientSecret: "secret"})},
 		{"microsoft", "openid profile email", "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", NewMicrosoft(MicrosoftConfig{ClientConfig: ClientConfig{ClientID: "client"}, ClientSecret: "secret"})},
 		{"apple", "name email", "https://appleid.apple.com/auth/authorize", NewApple(AppleConfig{ClientConfig: ClientConfig{ClientID: "client"}, TeamID: "team", KeyID: "key", PrivateKey: key})},
+		{"gitlab", "openid profile email", "https://gitlab.com/oauth/authorize", NewGitLab(ProfileConfig{ClientConfig: ClientConfig{ClientID: "client"}, ClientSecret: "secret"})},
+		{"discord", "identify email", "https://discord.com/oauth2/authorize", NewDiscord(ProfileConfig{ClientConfig: ClientConfig{ClientID: "client"}, ClientSecret: "secret"})},
+		{"linkedin", "openid profile email", "https://www.linkedin.com/oauth/v2/authorization", NewLinkedIn(ProfileConfig{ClientConfig: ClientConfig{ClientID: "client"}, ClientSecret: "secret"})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.p.Name() != tc.name || !tc.p.Enabled() {

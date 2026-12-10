@@ -28,7 +28,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [x] Serve standard-library and generated HTTP recovery handlers, keep operational failures private, return the Project's verification profile, and clear cookies only after a committed reset. [HTTP tests](../authweb/recovery_test.go)
 - [x] Exclude provider-only accounts with empty, malformed, or legacy placeholder hashes from password recovery until an operator provisions a local password. [Recovery tests](../authgorm/grants_test.go)
 - [x] Verify public response uniformity, local token exposure, operator resets and profile updates through the adopted routes, including delivery and database failures. [Generated route suite](../integration/generated-sql.sh) · [HTTP failure cases](../authweb/recovery_test.go)
-- [x] Exercise the four built-in provider clients and a custom provider against HTTP fixtures. [Provider tests](../oauth/provider_test.go) · [Apple identity token tests](../oauth/apple_test.go)
+- [x] Exercise all seven built-in clients and a custom provider against HTTP fixtures. [Provider tests](../oauth/provider_test.go) · [GitLab.com, Discord, and LinkedIn](../oauth/profile_providers_test.go) · [Apple identity token tests](../oauth/apple_test.go)
 - [x] Exercise configured OAuth providers and a Project-supplied provider through sign-in, enrollment, link, and unlink. Cover single-use state, verified subject identity, collisions, duplicate callbacks, and preserving the last sign-in method. [Generated provider suite](../integration/generated-sql.sh) · [Custom provider](../integration/custom-members.py) · [Cross-site link and replay](../integration/oauth-form-post.cjs)
 
 ## App and framework adoption
