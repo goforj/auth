@@ -43,7 +43,7 @@ func main() {
 	}
 }
 
-// run starts after the App has authenticated its account and owns its schema and access signing key.
+// run enrolls a local account, signs it in, and uses its cookies on a protected route.
 func run() error {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
@@ -55,10 +55,7 @@ func run() error {
 	}
 	defer pool.Close()
 	pool.SetMaxOpenConns(1)
-	if err := db.Exec("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, email TEXT, display_name TEXT, active BOOLEAN, last_seen_at DATETIME, updated_at DATETIME)").Error; err != nil {
-		return err
-	}
-	if err := db.Exec("INSERT INTO users (id, username, email, display_name, active) VALUES (42, 'alice', 'alice@example.test', 'Alice', true)").Error; err != nil {
+	if err := db.Exec(schema).Error; err != nil {
 		return err
 	}
 	if err := db.AutoMigrate(&exampleSession{}); err != nil {
@@ -66,11 +63,29 @@ func run() error {
 	}
 	ctx := context.Background()
 	open := func() (*gorm.DB, error) { return db, nil }
-	client := gormsession.Client{UserAgent: "Example browser"}
-	row, refresh, err := gormsession.NewBrowser(open, 30*time.Minute).Create(ctx, 42, 24*time.Hour, client)
+	enrollment := authgorm.NewEnrollment(open, auth.PasswordPolicy{MinLength: 12})
+	credentials := auth.LocalCredentials{
+		Username: "alice", DisplayName: "Alice", Email: "alice@example.test",
+		Password: "example-only password", Active: true,
+	}
+	if _, err := enrollment.CreateLocal(ctx, credentials, authgorm.CreateAccount); err != nil {
+		return err
+	}
+	client := session.Client{UserAgent: "Example browser", IPAddress: "192.0.2.1"}
+	const idle = 30 * time.Minute
+	// example:login
+	login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{}).
+		WithBrowserSessions(idle)
+	result, err := login.Authenticate(ctx, auth.LoginInput{
+		Login: "alice@example.test", Password: "example-only password",
+		UserAgent: client.UserAgent, IPAddress: client.IPAddress,
+	})
 	if err != nil {
 		return err
 	}
+	fmt.Println("Signed in as", result.Username)
+	// Signed in as alice
+	// example:after-login
 	var key [32]byte
 	if _, err := rand.Read(key[:]); err != nil {
 		return err
@@ -79,21 +94,33 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	access, err := signer.Sign(session.Access{AccountID: 42, SessionID: row.ID, ExpiresAt: time.Now().Add(time.Minute)})
+	const accessTTL = 15 * time.Minute
+	expires := time.Now().Add(accessTTL)
+	access, err := signer.Sign(session.Access{
+		AccountID: result.AccountID, SessionID: result.Refresh.SessionID(), ExpiresAt: expires,
+	})
 	if err != nil {
 		return err
 	}
+	refresh := result.Refresh.Encode()
+	cookies := authweb.Cookies{}
+	signIn := httptest.NewRecorder()
+	cookies.Write(signIn, authweb.SessionTokens{
+		AccessToken: access, AccessExpiresAt: expires,
+		RefreshToken: refresh, RefreshExpiresAt: result.ExpiresAt,
+	})
 	// example:protected
-	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, authgorm.BrowserPolicy{AccessTTL: time.Minute, SessionTTL: 24 * time.Hour, IdleTTL: 30 * time.Minute})
-	verified, err := browser.Authenticate(ctx, access, refresh.Encode(), client)
+	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer,
+		authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle})
+	verified, err := browser.Authenticate(ctx, access, refresh, client)
 	if err != nil {
 		return err
 	}
 	principal, _ := auth.FromContext(verified.Context(ctx))
-	fmt.Println("Signed in as account", principal.AccountID)
-	// Signed in as account 42
+	fmt.Println("Verified account", principal.AccountID)
+	// Verified account 1
 	// example:middleware
-	protect := authweb.Protect(authweb.Cookies{}, browser.Authenticate, directClient)
+	protect := authweb.Protect(cookies, browser.Authenticate, directClient)
 	mux := http.NewServeMux()
 	mux.Handle("GET /me", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
@@ -101,7 +128,10 @@ func run() error {
 	})))
 	// example:end
 	request := httptest.NewRequest(http.MethodGet, "https://app.example.test/me", nil)
-	request.AddCookie(&http.Cookie{Name: "auth_access", Value: access})
+	request.Header.Set("User-Agent", client.UserAgent)
+	for _, cookie := range signIn.Result().Cookies() {
+		request.AddCookie(cookie)
+	}
 	response := httptest.NewRecorder()
 	mux.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
@@ -109,13 +139,13 @@ func run() error {
 	}
 	fmt.Print("Profile response: ", response.Body.String())
 	// Profile response: Alice
-	rotated, err := browser.Refresh(ctx, refresh.Encode(), client)
+	rotated, err := browser.Refresh(ctx, refresh, client)
 	if err != nil {
 		return err
 	}
-	fmt.Println("Refresh credential changed:", rotated.Tokens.RefreshToken != refresh.Encode())
+	fmt.Println("Refresh credential changed:", rotated.Tokens.RefreshToken != refresh)
 	// Refresh credential changed: true
-	if err := gormsession.New(open, 0).Revoke(ctx, 42, row.ID); err != nil {
+	if err := gormsession.New(open, 0).Revoke(ctx, result.AccountID, result.Refresh.SessionID()); err != nil {
 		return err
 	}
 	_, err = browser.Authenticate(ctx, rotated.Tokens.AccessToken, rotated.Tokens.RefreshToken, client)
@@ -129,3 +159,17 @@ func directClient(r *http.Request) session.Client {
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	return session.Client{UserAgent: r.UserAgent(), IPAddress: ip}
 }
+
+// schema contains the Project-owned tables used by this disposable SQLite example.
+const schema = `CREATE TABLE users (
+	id INTEGER PRIMARY KEY, username TEXT UNIQUE, email TEXT UNIQUE, display_name TEXT,
+	password_hash TEXT, active BOOLEAN, failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+	locked_until DATETIME, last_login_at DATETIME, last_seen_at DATETIME,
+	created_at DATETIME, updated_at DATETIME
+);
+CREATE TABLE auth_login_attempts (
+	id INTEGER PRIMARY KEY, scope TEXT NOT NULL, identifier TEXT NOT NULL, ip_address TEXT NOT NULL,
+	failed_attempts INTEGER NOT NULL DEFAULT 0, first_failed_at DATETIME, last_failed_at DATETIME,
+	blocked_until DATETIME, created_at DATETIME, updated_at DATETIME,
+	UNIQUE(scope, identifier, ip_address)
+);`

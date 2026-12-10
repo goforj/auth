@@ -1,4 +1,5 @@
-Signed in as account 42
+Signed in as alice
+Verified account 1
 Profile response: Alice
 Refresh credential changed: true
 Session revoked: true

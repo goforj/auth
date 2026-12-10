@@ -78,7 +78,6 @@ func run() error {
 		err = tx.Create(&row).Error
 		return row.ID, err
 	})
-	// example:end
 	if err != nil {
 		return err
 	}
@@ -88,6 +87,7 @@ func run() error {
 	}
 	fmt.Printf("Member %d belongs to organization %d\n", created.ID, created.OrganizationID)
 	// Member 1 belongs to organization 42
+	// example:end
 	return nil
 }
 
