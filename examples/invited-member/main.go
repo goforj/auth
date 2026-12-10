@@ -7,12 +7,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/goforj/auth"
 	"github.com/goforj/auth/authgorm"
-	"gorm.io/driver/sqlite"
+	"github.com/goforj/auth/examples/internal/demo"
 	"gorm.io/gorm"
 )
 
@@ -35,29 +34,14 @@ type invitation struct {
 }
 
 // main runs the enrollment in a temporary SQLite database.
-func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
+func main() { demo.Run(run) }
 
 // run creates an invitation and submits its proof alongside the member's credentials.
-func run() error {
-	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		return err
-	}
-	pool, err := db.DB()
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-	pool.SetMaxOpenConns(1)
+func run(ctx context.Context, db *gorm.DB) error {
 	if err := db.AutoMigrate(&member{}, &invitation{}); err != nil {
 		return err
 	}
-	var proof [32]byte
+	var proof invitationCode
 	if _, err := rand.Read(proof[:]); err != nil {
 		return err
 	}
@@ -69,26 +53,32 @@ func run() error {
 	enrollment := authgorm.NewEnrollment(func() (*gorm.DB, error) { return db, nil }, auth.PasswordPolicy{MinLength: 12})
 	credentials := auth.LocalCredentials{Email: invite.Email, Password: "example-only password"}
 	// example:enroll
-	id, err := enrollment.CreateLocal(ctx, credentials, func(ctx context.Context, tx *gorm.DB, account auth.NewAccount) (int64, error) {
-		organizationID, err := claimInvitation(ctx, tx, proof, account.Email)
-		if err != nil {
-			return 0, err
-		}
-		row := member{Email: account.Email, PasswordHash: account.PasswordHash, OrganizationID: organizationID}
-		err = tx.Create(&row).Error
-		return row.ID, err
-	})
+	id, err := enrollment.CreateLocal(ctx, credentials, proof.createMember)
 	if err != nil {
 		return err
 	}
+	// example:end-enroll
 	var created member
 	if err := db.First(&created, id).Error; err != nil {
 		return err
 	}
 	fmt.Printf("Member %d belongs to organization %d\n", created.ID, created.OrganizationID)
 	// Member 1 belongs to organization 42
-	// example:end
 	return nil
+}
+
+// invitationCode is the proof supplied by the invited member.
+type invitationCode [32]byte
+
+// createMember claims the invitation and writes the organization on the same transaction.
+func (proof invitationCode) createMember(ctx context.Context, tx *gorm.DB, account auth.NewAccount) (int64, error) {
+	organizationID, err := claimInvitation(ctx, tx, proof, account.Email)
+	if err != nil {
+		return 0, err
+	}
+	row := member{Email: account.Email, PasswordHash: account.PasswordHash, OrganizationID: organizationID}
+	err = tx.Create(&row).Error
+	return row.ID, err
 }
 
 // claimInvitation checks the recipient and consumes the proof in the same transaction as the insert.

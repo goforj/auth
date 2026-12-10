@@ -41,7 +41,7 @@ func (provider *fakeProvider) AuthCodeURL(state *oauth.State, redirectURI string
 }
 
 // roundTrip carries a secure browser binding through a simulated provider redirect.
-func (provider *fakeProvider) roundTrip(start authgorm.OAuthStart) (*http.Request, *http.Cookie, error) {
+func (provider *fakeProvider) roundTrip(start authgorm.OAuthStart) (authgorm.OAuthCompleteInput, error) {
 	cookies := authweb.Cookies{}
 	outbound := httptest.NewRecorder()
 	cookieName := "oauth_binding_" + start.State
@@ -49,13 +49,17 @@ func (provider *fakeProvider) roundTrip(start authgorm.OAuthStart) (*http.Reques
 	http.Redirect(outbound, httptest.NewRequest(http.MethodGet, "https://app.example.test/provider", nil), start.AuthorizationURL, http.StatusFound)
 	callback, err := provider.authorize(outbound.Header().Get("Location"))
 	if err != nil {
-		return nil, nil, err
+		return authgorm.OAuthCompleteInput{}, err
 	}
 	for _, cookie := range outbound.Result().Cookies() {
 		callback.AddCookie(cookie)
 	}
 	binding, err := callback.Cookie("oauth_binding_" + callback.URL.Query().Get("state"))
-	return callback, binding, err
+	if err != nil {
+		return authgorm.OAuthCompleteInput{}, err
+	}
+	query := callback.URL.Query()
+	return authgorm.OAuthCompleteInput{State: query.Get("state"), Code: query.Get("code"), BrowserBinding: binding.Value}, nil
 }
 
 // authorize simulates consent and a browser GET callback without opening a network connection.

@@ -18,9 +18,12 @@ git -C "$renderer_dir" apply --unidiff-zero "$auth_src/integration/session-integ
 
 ## First adoption
 
-1. In the Project's existing `.goforj.yml`, set `render.auth_module` to `true`. Keep the existing auth and database component selections. Omitting the setting keeps rendered auth.
-2. From the Project root, run `"$renderer_dir/forj" render`. On first adoption it recognizes stock generated auth. Adoption stops if it finds customized or unrecognized auth files. Preserve those files, move your changes into the appropriate bindings, routes, or App provider, then rerun the renderer after reconciling the reported paths.
-3. Review the seeded migrations under `migrations/app/default` for the default owner, build with `"$renderer_dir/forj" build`, and apply the new migrations with the owning App's `migrate` command during the rollout window. Keep the previously applied migration files and IDs intact. Apps sharing a database apply the new migrations through a single owner. [Identify the schema owner](../integration/README.md#multi-app-schema-ownership) Pause legacy writers before the browser and recovery migrations as described in their rollout instructions. Previously issued unbound recovery grants become unusable. Keep the existing signing key and cookie configuration to carry valid browser sessions forward. [Recovery grants](../authgorm/migrations/README.md) · [Browser sessions](../authgorm/migrations/browser-sessions.md)
+1. Set `render.auth_module` to `true` in the Project's existing `.goforj.yml`. Keep its auth and database components.
+2. Run `"$renderer_dir/forj" render` from the Project root. If the renderer reports customized auth files, preserve your edits, reconcile the listed paths, and rerun it.
+3. Review the new migrations and run `"$renderer_dir/forj" build`. The default owner's migration directory is `migrations/app/default`. Preserve the IDs and contents of applied migrations.
+4. Pause legacy writers and run the owning App's `migrate` command during rollout. Apps sharing one database use one migration owner. [Choose the schema owner](../integration/README.md#multi-app-schema-ownership)
+
+Keep the existing signing key and cookie configuration to preserve browser sessions. Users with pending unbound recovery links will need new links. [Recovery rollout](../authgorm/migrations/README.md) · [Browser rollout](../authgorm/migrations/browser-sessions.md)
 
 ## What to edit
 

@@ -8,6 +8,7 @@ CREATE TABLE users (
     display_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     active BOOLEAN NOT NULL,
+    email_verified_at DATETIME,
     failed_login_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until DATETIME,
     last_login_at DATETIME,

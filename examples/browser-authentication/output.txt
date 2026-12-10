@@ -1,6 +1,5 @@
 GET /me 401
 POST /login 200
-Signed in as alice
 GET /me 200
 Profile: Alice
 POST /logout 204

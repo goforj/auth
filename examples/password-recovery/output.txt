@@ -1,6 +1,3 @@
-Reset email delivered after commit
-Password reset completed
-Replacement password accepted
-Original password rejected
-Existing session revoked
-Used reset token rejected
+Reset email sent to alice@example.test
+Signed in with the new password: alice
+Previous session revoked

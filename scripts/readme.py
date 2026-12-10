@@ -6,14 +6,8 @@ from textwrap import dedent
 
 root = Path(__file__).resolve().parents[1]
 sections = (
-    ("HTTP", "browser-authentication", "protected", "middleware", ("NewBrowserAuthentication", "Protect", "ProfileFromContext")),
-    ("Password login", "browser-authentication", "login", "http-login", ("NewLocalAuthentication", "Authenticate", "Sign")),
-    ("Login response", "browser-authentication", "http-login", "protected", ("Login", "Write")),
-    ("Logout", "browser-authentication", "middleware", "end", ("FromContext", "Revoke", "Clear")),
-    ("Enrollment", "invited-member", "enroll", "end", ("CreateLocal",)),
-    ("Recovery", "password-recovery", "reset", "end", ("NewGrants", "RequestPasswordReset", "ResetPassword")),
-    ("Provider redirect", "provider-sign-in", "provider", "after-begin", ("Begin",)),
-    ("Provider callback", "provider-sign-in", "callback", "end", ("Complete",)),
+    ("Protected routes", "browser-authentication", "protected", "end-profile", ("Protect", "ProfileFromContext")),
+    ("Account creation", "invited-member", "enroll", "end-enroll", ("CreateLocal",)),
 )
 
 
