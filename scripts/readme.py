@@ -7,6 +7,7 @@ from textwrap import dedent
 root = Path(__file__).resolve().parents[1]
 # Each row identifies the runnable source and the API calls demonstrated in its marked excerpt.
 sections = (
+    ("GoForj web", "goforj-web", "web-login", ("Login",)),
     ("Enrollment", "invited-member", "enroll", ("NewEnrollment", "CreateLocal")),
     ("Password login", "password-recovery", "login", ("NewLocalAuthentication", "Authenticate")),
     ("Login response", "browser-authentication", "http-login", ("Login", "Cookies.Write")),
@@ -37,6 +38,7 @@ def render_page():
     page = (root / "docs/README.md.tmpl").read_text()
     programs = {path.parent.name for path in (root / "examples").glob("*/main.go")}
     commands = set(re.findall(r"^go run \./examples/([\w-]+)", page, re.MULTILINE))
+    commands.update(re.findall(r"^go -C examples/([\w-]+) run \.(?=\s|$)", page, re.MULTILINE))
     if programs != commands or programs != {example for _, example, _, _ in sections}:
         raise SystemExit("Each runnable example needs a command and an indexed excerpt")
     groups = {}
@@ -68,7 +70,7 @@ def render_page():
     rows = ["| Category | Functions |", "| ---: | :--- |"]
     rows.extend(f"| **{category}** | {' · '.join(links)} |" for category, links in groups.items())
     page = page.replace("{{index}}", "\n".join(rows))
-    output = (root / "examples/browser-authentication/output.txt").read_text().rstrip()
+    output = (root / "examples/goforj-web/output.txt").read_text().rstrip()
     page = page.replace("{{transcript}}", f"```text\n{output}\n```")
     if "{{" in page:
         raise SystemExit("README contains an unresolved slot")

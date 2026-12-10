@@ -29,8 +29,9 @@ func TestPrograms(t *testing.T) {
 			if os.Getenv("GOCOVERDIR") != "" {
 				args = append(args, "-cover", "-coverpkg=github.com/goforj/auth/session/...")
 			}
-			args = append(args, "./"+dir)
+			args = append(args, ".")
 			cmd := exec.Command("go", args...)
+			cmd.Dir = dir
 			var diagnostics bytes.Buffer
 			cmd.Stderr = &diagnostics
 			got, err := cmd.Output()

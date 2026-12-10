@@ -21,6 +21,7 @@ jobs:
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
           govulncheck ./...
+          (cd examples/goforj-web && govulncheck ./...)
           (cd integration/sqlsessions && govulncheck -test ./...)
   browser-upgrade:
     runs-on: ubuntu-latest

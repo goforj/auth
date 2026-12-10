@@ -12,6 +12,7 @@ test-coverage:
 
 vet:
 	go vet ./...
+	go -C examples/goforj-web vet ./...
 
 generate:
 	python3 scripts/readme.py

@@ -22,42 +22,37 @@ Auth verifies credentials and manages revocable browser sessions in SQLite, MySQ
 
 ## Quick start
 
-Run a password login against a temporary SQLite database. You need Git access to this private repository, Go 1.25+, and a C compiler.
+<a name="api-web-login-login"></a>
+
+### Login
+
+Pass the GoForj `web.Context` directly to `authweb.Login`. The app's `authenticate` callback checks the password and returns the public username and session tokens. [Complete GoForj web example](examples/goforj-web/main.go)
+
+```go
+router.POST("/login", func(c web.Context) error {
+	client := auth.GrantClient{UserAgent: c.Header("User-Agent"), IPAddress: c.RealIP()}
+	w := c.ResponseWriter()
+	return authweb.Login(c, client, authenticate,
+		func(tokens authweb.SessionTokens) { cookies.Write(w, tokens) },
+		func() { cookies.Clear(w) },
+	)
+})
+```
+
+Try an incorrect password, then sign in as Alice. This example uses a temporary SQLite database and requires Go 1.26+, a C compiler, and Git access to this repository.
 
 ```sh
 git clone https://github.com/goforj/auth.git
 cd auth
-go run ./examples/browser-authentication
+go -C examples/goforj-web run .
 ```
 
 ```text
-GET /me 401
-POST /login 200
-GET /me 200
-Profile: Alice
-POST /refresh 204
-POST /logout 204
-GET /me 401
+Incorrect password: 401
+Signed in: 200 alice
 ```
 
-The final request reuses Alice's original cookies after logout.
-
-<a name="api-protected-newbrowserauthentication"></a><a name="api-protected-protect"></a><a name="api-protected-profilefromcontext"></a>
-
-### NewBrowserAuthentication · Protect · ProfileFromContext
-
-The middleware checks the session and loads the public profile before the handler runs. Here `browser` uses the application's database and signing key, and `directClient` reads the peer address. [Complete HTTP example](examples/browser-authentication/main.go)
-
-```go
-policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
-browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
-protect := authweb.Protect(cookies, browser.Authenticate, directClient)
-me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
-	fmt.Fprintln(w, profile.DisplayName)
-})
-mux.Handle("GET /me", protect(me))
-```
+For a standard-library server, the [net/http example](examples/browser-authentication/main.go) also shows a protected profile route, cookie refresh, and logout.
 
 ## Install in your app
 
@@ -99,7 +94,8 @@ if err != nil {
 Run any of these from the checkout. Each uses SQLite and runs offline once Go has downloaded the dependencies.
 
 ```sh
-go run ./examples/browser-authentication  # Sign in, refresh cookies, read a profile, and log out.
+go -C examples/goforj-web run .           # Sign in through a GoForj web route.
+go run ./examples/browser-authentication  # Protect a net/http route, refresh cookies, and log out.
 go run ./examples/invited-member          # Enroll a member using an invitation.
 go run ./examples/password-recovery       # Reset a password and revoke the previous session.
 go run ./examples/email-verification      # Deliver a verification link and redeem it.
@@ -112,6 +108,7 @@ go run ./examples/browser-session         # Create, authenticate, rotate, and re
 
 | Category | Functions |
 | ---: | :--- |
+| **GoForj web** | [Login](#api-web-login-login) |
 | **Enrollment** | [NewEnrollment](#api-enroll-newenrollment) · [CreateLocal](#api-enroll-createlocal) |
 | **Password login** | [NewLocalAuthentication](#api-login-newlocalauthentication) · [Authenticate](#api-login-authenticate) |
 | **Login response** | [Login](#api-http-login-login) · [Cookies.Write](#api-http-login-cookies-write) |
@@ -164,6 +161,23 @@ mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
 		log.Print("could not write login response")
 	}
 })
+```
+
+<a name="api-protected-newbrowserauthentication"></a><a name="api-protected-protect"></a><a name="api-protected-profilefromcontext"></a>
+
+### NewBrowserAuthentication · Protect · ProfileFromContext
+
+Wrap a `net/http` handler with `Protect` to read the verified profile from its request context. [Complete net/http example](examples/browser-authentication/main.go)
+
+```go
+policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
+browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
+protect := authweb.Protect(cookies, browser.Authenticate, directClient)
+me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
+	fmt.Fprintln(w, profile.DisplayName)
+})
+mux.Handle("GET /me", protect(me))
 ```
 
 <a name="api-browser-account-authenticate"></a><a name="api-browser-account-publicprofile"></a>
