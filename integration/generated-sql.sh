@@ -31,5 +31,6 @@ for variant in baseline oauth; do
   cp "$auth_dir/integration/testdata/operator_workflow_test.go" internal/auth/command_http_contract_test.go
   AUTH_CONTRACT_SCRIPT="$auth_dir/integration/operator-workflow.py" DB_DSN= DB_DRIVER="$driver" AUTH_INTEGRATION_USE_CONFIGURED_DB=false \
     go test -count=1 -tags="integration,$driver" ./internal/auth
+  go test -count=1 ./internal/http -run '^TestSensitiveAuth'
   cd "$trial"
 done

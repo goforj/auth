@@ -13,7 +13,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [x] Measure protected route reads and latency with two Apps and with cache I/O failing. [Results](../integration/README.md#protected-request-cost)
 - [x] Verify rotation, renewal, revocation, expiry, and timestamp precision using the generated session schema on MySQL and PostgreSQL. [SQL conformance tests](../integration/sqlsessions/sessions_test.go)
 - [x] Keep the React starter auth client signed in across replicas beyond its original cookie lifetime and keep delayed responses from undoing a rotation. Exercise the browser tracking migration and cross-pool recovery on PostgreSQL and MySQL. [Chromium check](../integration/browser-sliding.cjs) · [SQL conformance](../integration/sqlsessions/sessions_test.go)
-- [ ] Move the remaining generated browser recovery and activity policy into the versioned service, including cookie updates, idle activity persistence, and request principal binding.
+- [x] Authenticate protected requests and perform refresh recovery in the versioned browser service. Check account eligibility, guard idle activity, publish only committed cookie changes and bind the principal to the request. [Standalone example](../examples/browser-authentication/main.go) · [Browser failure cases](../authgorm/browser_failures_test.go)
 
 ## Account flows
 

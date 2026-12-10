@@ -1,11 +1,11 @@
 package authweb
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -37,6 +37,11 @@ var oauthFormPostTemplate = template.Must(template.New("oauth-form-post").Parse(
 // The resume field is only a rendering marker: callers must still verify single-use state, browser proof,
 // provider identity and the original account/session before linking. This helper never authenticates a request.
 func ContinueOAuthFormPost(w http.ResponseWriter, r *http.Request, action, state, code string) (bool, error) {
+	return continueOAuthFormPost(w, r, action, state, code, rand.Reader)
+}
+
+// continueOAuthFormPost keeps entropy failure testable while production always uses crypto/rand.Reader.
+func continueOAuthFormPost(w http.ResponseWriter, r *http.Request, action, state, code string, entropy io.Reader) (bool, error) {
 	if r.Method != http.MethodPost {
 		return false, nil
 	}
@@ -51,15 +56,11 @@ func ContinueOAuthFormPost(w http.ResponseWriter, r *http.Request, action, state
 		return false, ErrInvalidOAuthFormPost
 	}
 	random := make([]byte, 32)
-	if _, err := rand.Read(random); err != nil {
+	if _, err := io.ReadFull(entropy, random); err != nil {
 		return false, ErrOAuthFormPostUnavailable
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(random)
 	data := struct{ Action, State, Code, Nonce string }{Action: action, State: state, Code: code, Nonce: nonce}
-	var body bytes.Buffer
-	if err := oauthFormPostTemplate.Execute(&body, data); err != nil {
-		return false, ErrOAuthFormPostUnavailable
-	}
 	headers := w.Header()
 	headers.Set("Cache-Control", "no-store")
 	headers.Set("Pragma", "no-cache")
@@ -69,7 +70,7 @@ func ContinueOAuthFormPost(w http.ResponseWriter, r *http.Request, action, state
 	headers.Set("X-Frame-Options", "DENY")
 	headers.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(body.Bytes()); err != nil {
+	if err := oauthFormPostTemplate.Execute(w, data); err != nil {
 		return true, ErrOAuthFormPostUnavailable
 	}
 	return true, nil

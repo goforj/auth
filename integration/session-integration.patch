@@ -647,7 +647,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +
 diff --git a/internal/forj/project_renderer_auth_module.go b/internal/forj/project_renderer_auth_module.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c610af499c238e6a07588504740cb57cf6160b0
+index 0000000000000000000000000000000000000000..246b93c0dcf2370ec9a3dd633ce75837b4ec16db
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_module.go
 @@ -0,0 +1,313 @@
@@ -670,7 +670,7 @@ index 0000000000000000000000000000000000000000..3c610af499c238e6a07588504740cb57
 +const privateAuthModule = "github.com/goforj/auth"
 +
 +// privateAuthModuleVersion pins the private integration without requiring an unreleased module lookup.
-+const privateAuthModuleVersion = "v0.0.0-20261210071628-bbe233f7b196"
++const privateAuthModuleVersion = "v0.0.0-20261210073200-aa9f4ebb1d2d"
 +
 +// authModuleBaselineFile preserves the last adopted output so future private revisions can upgrade unchanged files.
 +const authModuleBaselineFile = ".goforj.auth_module.json"
@@ -2582,7 +2582,7 @@ index 0000000000000000000000000000000000000000..5e830f8fce710c13114e3ec0601fd365
 +}
 +{{- end }}
 diff --git a/templates/internal/auth/controller.go.tmpl b/templates/internal/auth/controller.go.tmpl
-index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1884f3730 100644
+index fceb88b2401eff10753383d68e79a71ae4ce2b02..5c80f8547f9ca63ac586260a2fedf1b37f963b42 100644
 --- a/templates/internal/auth/controller.go.tmpl
 +++ b/templates/internal/auth/controller.go.tmpl
 @@ -3,0 +4,3 @@ import (
@@ -2625,8 +2625,12 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 @@ -70 +101 @@ func (c *Controller) StartOAuthLink(r web.Context) error {
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 +		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
-@@ -86,0 +118,14 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
+@@ -86,0 +118,18 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
 +	if strings.EqualFold(strings.TrimSpace(r.Param("provider")), "apple") {
++		provider, available := c.auth.providers.ByName(r.Param("provider"))
++		if !available || !provider.Enabled() {
++			return r.JSON(http.StatusNotFound, map[string]any{"ok": false, "error": "provider unavailable"})
++		}
 +		// The first-party document restores Lax cookies without making browser binding sufficient for linking.
 +		action := strings.Replace(r.Path(), ":provider", "apple", 1)
 +		continued, err := authweb.ContinueOAuthFormPost(r.Response().Writer(), r.Request(), action, state, code)
@@ -2640,17 +2644,17 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +			return nil
 +		}
 +	}
-@@ -93,0 +139,6 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
+@@ -93,0 +143,6 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
 +		case errors.Is(err, ErrUnauthorized):
 +			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 +		case errors.Is(err, ErrSignupDisabled):
 +			return r.JSON(http.StatusForbidden, map[string]any{"ok": false, "error": "signup disabled"})
 +		case errors.Is(err, ErrIdentityAlreadyLinked):
 +			return r.JSON(http.StatusConflict, map[string]any{"ok": false, "error": "identity already linked"})
-@@ -97 +148 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
+@@ -97 +152 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
 -			return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 +			return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
-@@ -107 +158,27 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
+@@ -107 +162,27 @@ func (c *Controller) CompleteOAuth(r web.Context) error {
 -// Register creates a local user account and starts an auth session.
 +{{- if and .Render.AuthModule .Components.OAuth }}
 +// Identities lists provider methods for the authenticated account and session.
@@ -2679,7 +2683,7 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +{{- end }}
 +
 +// Register creates a local user account and starts a session only when App policy allows it.
-@@ -109,34 +186,9 @@ func (c *Controller) Register(r web.Context) error {
+@@ -109,31 +190,9 @@ func (c *Controller) Register(r web.Context) error {
 -	var payload struct {
 -		Username    string `json:"username"`
 -		DisplayName string `json:"display_name"`
@@ -2711,9 +2715,6 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 -		}
 -		if errors.Is(err, ErrEmailTaken) {
 -			return r.JSON(http.StatusConflict, map[string]any{"ok": false, "error": "email already in use"})
--		}
--		if errors.Is(err, ErrWeakPassword) {
--			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 +	client := authcore.GrantClient{UserAgent: r.Request().UserAgent(), IPAddress: r.RealIP()}
 +	return authweb.Register(r, client, func(ctx context.Context, input authweb.RegistrationInput) (authweb.Registration[TokenUser], error) {
 +		fields := input.Credentials
@@ -2723,14 +2724,17 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +				c.auth.reportGrantFailure("registration", err)
 +			}
 +			return authweb.Registration[TokenUser]{}, err
-@@ -144,2 +196,4 @@ func (c *Controller) Register(r web.Context) error {
--		if errors.Is(err, ErrInvalidCredentials) {
--			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": "display_name, email, and password are required"})
+@@ -141,2 +200,4 @@ func (c *Controller) Register(r web.Context) error {
+-		if errors.Is(err, ErrWeakPassword) {
+-			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 +		outcome := authweb.Registration[TokenUser]{User: sanitizeUser(result.User), RequiresEmailVerification: result.RequiresEmailVerification}
 +		if result.Tokens != nil {
 +			tokens := browserSessionTokens(*result.Tokens)
 +			outcome.Tokens = &tokens
-@@ -147,11 +200,0 @@ func (c *Controller) Register(r web.Context) error {
+@@ -144,14 +204,0 @@ func (c *Controller) Register(r web.Context) error {
+-		if errors.Is(err, ErrInvalidCredentials) {
+-			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": "display_name, email, and password are required"})
+-		}
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 -	}
 -	if result.Tokens != nil {
@@ -2742,7 +2746,7 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 -	}
 -	if result.RequiresEmailVerification {
 -		body["requires_email_verification"] = true
-@@ -159 +202,6 @@ func (c *Controller) Register(r web.Context) error {
+@@ -159 +206,6 @@ func (c *Controller) Register(r web.Context) error {
 -			body["verification_token"] = result.VerificationToken
 +			token, err := authcore.ParseVerificationToken(result.VerificationToken)
 +			if err != nil {
@@ -2750,15 +2754,15 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +				return authweb.Registration[TokenUser]{}, err
 +			}
 +			outcome.VerificationToken = token
-@@ -161,2 +209,2 @@ func (c *Controller) Register(r web.Context) error {
+@@ -161,2 +213,2 @@ func (c *Controller) Register(r web.Context) error {
 -	}
 -	return r.JSON(http.StatusOK, body)
 +		return outcome, nil
 +	}, func(tokens authweb.SessionTokens) { c.writeBrowserSessionCookies(r, tokens) })
-@@ -172 +220 @@ func (c *Controller) RequestEmailVerification(r web.Context) error {
+@@ -172 +224 @@ func (c *Controller) RequestEmailVerification(r web.Context) error {
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 +		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "account flow unavailable"})
-@@ -183,11 +231,2 @@ func (c *Controller) VerifyEmail(r web.Context) error {
+@@ -183,11 +235,2 @@ func (c *Controller) VerifyEmail(r web.Context) error {
 -	var payload struct {
 -		Token string `json:"token"`
 -	}
@@ -2772,10 +2776,10 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 -	if err != nil {
 +	return authweb.ConfirmEmail(r, func(ctx context.Context, token string) (TokenUser, error) {
 +		user, err := c.auth.VerifyEmail(ctx, token)
-@@ -195 +234 @@ func (c *Controller) VerifyEmail(r web.Context) error {
+@@ -195 +238 @@ func (c *Controller) VerifyEmail(r web.Context) error {
 -			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid email verification token"})
 +			return TokenUser{}, authcore.ErrInvalidGrant
-@@ -197,5 +236,4 @@ func (c *Controller) VerifyEmail(r web.Context) error {
+@@ -197,5 +240,4 @@ func (c *Controller) VerifyEmail(r web.Context) error {
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 -	}
 -	return r.JSON(http.StatusOK, map[string]any{
@@ -2785,7 +2789,7 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +			return TokenUser{}, err
 +		}
 +		return sanitizeUser(user), nil
-@@ -207,19 +245,5 @@ func (c *Controller) RequestPasswordReset(r web.Context) error {
+@@ -207,19 +249,5 @@ func (c *Controller) RequestPasswordReset(r web.Context) error {
 -	var payload struct {
 -		Login string `json:"login"`
 -	}
@@ -2810,7 +2814,7 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +		token, err := c.auth.RequestPasswordReset(ctx, login, client.UserAgent, client.IPAddress)
 +		return authcore.GrantRequestResult{Token: token}, err
 +	})
-@@ -230,11 +254,2 @@ func (c *Controller) ResetPassword(r web.Context) error {
+@@ -230,11 +258,2 @@ func (c *Controller) ResetPassword(r web.Context) error {
 -	var payload struct {
 -		Token       string `json:"token"`
 -		NewPassword string `json:"new_password"`
@@ -2824,29 +2828,29 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 -	if err := c.auth.ResetPassword(r.Context(), payload.Token, payload.NewPassword); err != nil {
 +	return authweb.ConfirmPasswordReset(r, func(ctx context.Context, token, password string) error {
 +		err := c.auth.ResetPassword(ctx, token, password)
-@@ -242 +257 @@ func (c *Controller) ResetPassword(r web.Context) error {
+@@ -242,4 +261 @@ func (c *Controller) ResetPassword(r web.Context) error {
 -			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid password reset token"})
-+			return authcore.ErrInvalidGrant
-@@ -244,7 +259,2 @@ func (c *Controller) ResetPassword(r web.Context) error {
+-		}
 -		if errors.Is(err, ErrWeakPassword) {
 -			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
--		}
++			return authcore.ErrInvalidGrant
+@@ -247,4 +263,2 @@ func (c *Controller) ResetPassword(r web.Context) error {
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 -	}
 -	c.auth.ClearSessionCookies(r)
 -	return r.JSON(http.StatusOK, map[string]any{"ok": true})
 +		return err
 +	}, func() { c.auth.ClearSessionCookies(r) })
-@@ -276 +286 @@ func (c *Controller) ChangePassword(r web.Context) error {
+@@ -276 +290 @@ func (c *Controller) ChangePassword(r web.Context) error {
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 +		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "account flow unavailable"})
-@@ -306 +316 @@ func (c *Controller) UpdateProfile(r web.Context) error {
+@@ -306 +320 @@ func (c *Controller) UpdateProfile(r web.Context) error {
 -		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 +		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "account flow unavailable"})
-@@ -314 +324 @@ func (c *Controller) UpdateProfile(r web.Context) error {
+@@ -314 +328 @@ func (c *Controller) UpdateProfile(r web.Context) error {
 -// Login authenticates local credentials and sets auth cookies.
 +// Login delegates browser binding and response policy while the App owns account lookup and presentation.
-@@ -316,27 +326,8 @@ func (c *Controller) Login(r web.Context) error {
+@@ -316,27 +330,8 @@ func (c *Controller) Login(r web.Context) error {
 -	var payload struct {
 -		Login    string `json:"login"`
 -		Password string `json:"password"`
@@ -2882,7 +2886,7 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +				c.auth.reportGrantFailure("login", err)
 +			}
 +			return TokenUser{}, authweb.SessionTokens{}, err
-@@ -344,10 +335,7 @@ func (c *Controller) Login(r web.Context) error {
+@@ -344,10 +339,7 @@ func (c *Controller) Login(r web.Context) error {
 -		if errors.Is(err, ErrAccountLocked) {
 -			return r.JSON(http.StatusLocked, map[string]any{"ok": false, "error": "account locked"})
 -		}
@@ -2900,7 +2904,7 @@ index fceb88b2401eff10753383d68e79a71ae4ce2b02..3d35c93cf0421e6a05856b3d64ed4af1
 +// writeBrowserSessionCookies retains the legacy service cookie facade without changing its public token type.
 +func (c *Controller) writeBrowserSessionCookies(r web.Context, tokens authweb.SessionTokens) {
 +	c.auth.SetSessionCookies(r, SessionTokens{AccessToken: tokens.AccessToken, RefreshToken: tokens.RefreshToken, AccessExpiresAt: tokens.AccessExpiresAt, RefreshExpiresAt: tokens.RefreshExpiresAt})
-@@ -364,0 +353,3 @@ func (c *Controller) Refresh(r web.Context) error {
+@@ -364,0 +357,3 @@ func (c *Controller) Refresh(r web.Context) error {
 +		if !errors.Is(err, ErrUnauthorized) {
 +			return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
 +		}
@@ -3379,7 +3383,7 @@ index 0000000000000000000000000000000000000000..e88ceeb55ff4925eaf2f8b822e94c4a9
 +
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_integration_test.go.tmpl b/templates/internal/auth/oauth_integration_test.go.tmpl
-index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..5d1c6e0a76b1880ce4e05b48c2cf5322dbace4b8 100644
+index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..355e088e8fc0e6672c6807047301040771c417b4 100644
 --- a/templates/internal/auth/oauth_integration_test.go.tmpl
 +++ b/templates/internal/auth/oauth_integration_test.go.tmpl
 @@ -18,0 +19,10 @@ import (
@@ -3429,7 +3433,7 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..5d1c6e0a76b1880ce4e05b48c2cf5322
 @@ -281 +303 @@ func TestMicrosoftProviderResolveIdentityIntegration(t *testing.T) {
 -	if identity.Subject != "microsoft-sub" || identity.Email != "person@example.com" || !identity.EmailVerified {
 +	if identity.Subject != "microsoft-sub" || identity.Email != "person@example.com" || {{if .Render.AuthModule}}identity.EmailVerified{{else}}!identity.EmailVerified{{end}} {
-@@ -398,0 +421,366 @@ func firstQueryValue(t *testing.T, rawURL, key string) string {
+@@ -398,0 +421,372 @@ func firstQueryValue(t *testing.T, rawURL, key string) string {
 +
 +{{- if .Render.AuthModule }}
 +// TestOAuthModuleDiagnosticsIntegration keeps compatibility wrappers opaque without changing explicit flow encoding.
@@ -3582,9 +3586,15 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..5d1c6e0a76b1880ce4e05b48c2cf5322
 +func TestOAuthModuleDisabledProviderHTTPIntegration(t *testing.T) {
 +	t.Setenv("AUTH_OAUTH_GITHUB_CLIENT_ID", "")
 +	t.Setenv("AUTH_OAUTH_GITHUB_CLIENT_SECRET", "")
++	t.Setenv("AUTH_OAUTH_APPLE_CLIENT_ID", "")
 +	h := newAuthIntegrationHarness(t)
 +	server, client := newOAuthHTTPFixture(t, h, false)
 +	oauthHTTPGet(t, client, server.URL+"/api/v1/auth/oauth/github/start", http.StatusNotFound)
++	disabledPost, err := client.PostForm(server.URL+"/api/v1/auth/oauth/apple/callback", url.Values{"state": {"unconfigured"}, "code": {"offline-code"}})
++	if err != nil { t.Fatal(err) }
++	defer disabledPost.Body.Close()
++	if disabledPost.StatusCode != http.StatusNotFound { t.Fatal("disabled Apple callback rendered a continuation") }
++
 +	h.service.providers.Policy.Enabled = false
 +	h.controller = NewController(h.service)
 +	disabledServer, disabledClient := newOAuthHTTPFixture(t, h, false)
@@ -4192,52 +4202,59 @@ index 121c7013d22f9e1c66f01e3e8e398df0b459da33..d7a68ae0612fef2bc95c35a6b8adaf05
 +func (OAuthStateToken) MarshalJSON() ([]byte, error) { return []byte(`{}`), nil }
 +{{- end }}
 diff --git a/templates/internal/auth/service.go.tmpl b/templates/internal/auth/service.go.tmpl
-index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031ffb9f329 100644
+index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..dedb4d1c685ac80ffb70b29752e308cccd12a821 100644
 --- a/templates/internal/auth/service.go.tmpl
 +++ b/templates/internal/auth/service.go.tmpl
 @@ -12,0 +13,3 @@ import (
 +{{- if .Components.OAuth }}
 + "net/url"
 +{{- end }}
-@@ -17,2 +19,0 @@ import (
+@@ -15 +17,0 @@ import (
+-	"sync"
+@@ -17,2 +18,0 @@ import (
 -	"unicode"
 -	"unicode/utf8"
-@@ -27 +28,5 @@ import (
+@@ -27 +27,5 @@ import (
 -	"github.com/golang-jwt/jwt/v5"
 +	authcore "github.com/goforj/auth"
 +	"github.com/goforj/auth/authgorm"
 + "github.com/goforj/auth/authweb"
 +	authsession "github.com/goforj/auth/session"
 +	"github.com/goforj/auth/session/gormsession"
-@@ -39,3 +43,0 @@ const (
+@@ -37,7 +40,0 @@ const (
+-	// lastSeenWriteInterval bounds how often request auth persists last_seen_at updates.
+-	lastSeenWriteInterval = 5 * time.Minute
 -	// refreshReplayGraceWindow tolerates short same-session refresh replay bursts
 -	// from concurrent browser requests right after access-cookie expiry.
 -	refreshReplayGraceWindow = 2 * time.Second
-@@ -48 +50 @@ var (
+-	// refreshSessionLockStripes bounds in-process refresh serialization memory.
+-	refreshSessionLockStripes = 64
+@@ -48 +45 @@ var (
 -	ErrInvalidCredentials = errors.New("invalid credentials")
 +	ErrInvalidCredentials = authcore.ErrInvalidCredentials
-@@ -54 +56 @@ var (
+@@ -54 +51 @@ var (
 -	ErrRateLimited = errors.New("rate limited")
 +	ErrRateLimited = authcore.ErrRateLimited
-@@ -56 +58 @@ var (
+@@ -56 +53 @@ var (
 -	ErrAccountLocked = errors.New("account locked")
 +	ErrAccountLocked = authcore.ErrAccountLocked
-@@ -62 +64 @@ var (
+@@ -62 +59 @@ var (
 -	ErrEmailTaken = errors.New("email already in use")
 +	ErrEmailTaken = authcore.ErrEmailTaken
-@@ -64 +66 @@ var (
+@@ -64 +61 @@ var (
 -	ErrUsernameTaken = errors.New("username already in use")
 +	ErrUsernameTaken = authcore.ErrUsernameTaken
-@@ -66 +68 @@ var (
+@@ -66 +63 @@ var (
 -	ErrWeakPassword = errors.New("weak password")
 +	ErrWeakPassword = authcore.ErrWeakPassword
-@@ -90,0 +93 @@ type Service struct {
+@@ -90,0 +88 @@ type Service struct {
 +	accounts AccountBindings
-@@ -103,0 +107,3 @@ type Service struct {
+@@ -103 +101,3 @@ type Service struct {
+-	refreshLocks  [refreshSessionLockStripes]sync.Mutex
 +	sessionStore *gormsession.Store
 +
 +
-@@ -118,12 +124 @@ type SessionTokens struct {
+@@ -118,12 +118 @@ type SessionTokens struct {
 -type accessClaims struct {
 -	UserID    int64  `json:"uid"`
 -	SessionID string `json:"sid"`
@@ -4251,23 +4268,56 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -
 -func (e weakPasswordError) Unwrap() error { return ErrWeakPassword }
 +type accessClaims = authsession.Access
-@@ -207 +202 @@ func NewService(
+@@ -207 +196 @@ func NewService(
 -	return &Service{
 +	svc := &Service{
-@@ -223,0 +219,3 @@ func NewService(
+@@ -223,0 +213,3 @@ func NewService(
 +	svc.accounts = StockAccountBindings(users)
 +	svc.sessionStore = gormsession.New(sessions.db.Default, svc.sessionIdleTTL())
 +	return svc
-@@ -286,0 +285,3 @@ func (s *Service) RequireAuth(next web.Handler) web.Handler {
+@@ -286,0 +279,3 @@ func (s *Service) RequireAuth(next web.Handler) web.Handler {
 +			if !errors.Is(err, ErrUnauthorized) {
 +				return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
 +			}
-@@ -295 +296 @@ func (s *Service) AuthenticateRequest(r web.Context) (*User, error) {
+@@ -293 +288 @@ func (s *Service) RequireAuth(next web.Handler) web.Handler {
+-// AuthenticateRequest validates the current request cookies and attaches the current user to the web context.
++// AuthenticateRequest delegates credential, eligibility, activity, and sliding policy to the browser service.
+@@ -295 +290,9 @@ func (s *Service) AuthenticateRequest(r web.Context) (*User, error) {
 -	user, err := s.authenticateRequest(r)
-+	user, sessionID, err := s.authenticateRequest(r)
-@@ -298,0 +300 @@ func (s *Service) AuthenticateRequest(r web.Context) (*User, error) {
-+	web.BindContext(r, authcore.WithPrincipal(r.Context(), authcore.Principal{AccountID: user.ID, SessionID: sessionID}))
-@@ -309,18 +311,13 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
++{{- if .Components.Metrics }}
++	started := time.Now()
++{{- end }}
++	result, err := s.browserAuthentication().Authenticate(r.Context(), browserCookieValue(r, AccessCookieName), browserCookieValue(r, RefreshCookieName), browserClient(r))
++{{- if .Components.Metrics }}
++	status, reason := "succeeded", "access_cookie"
++	if result.UsedRefresh {
++		reason = "refresh_fallback"
++	}
+@@ -297 +300,16 @@ func (s *Service) AuthenticateRequest(r web.Context) (*User, error) {
+-		return nil, err
++		status, reason = "failed", "infrastructure_error"
++		if errors.Is(err, authgorm.ErrBrowserUnauthorized) {
++			status, reason = "unauthorized", "invalid_session"
++		}
++	}
++	s.noteAuthFlow("request_auth", status, reason, "na")
++	if result.UsedRefresh {
++		refreshReason := "na"
++		if err != nil {
++			refreshReason = reason
++		}
++		s.recordAuthFlow("session_refresh", status, refreshReason, "na", started)
++	}
++{{- end }}
++	if err != nil {
++		return nil, sessionAuthenticationError(err)
+@@ -298,0 +317,5 @@ func (s *Service) AuthenticateRequest(r web.Context) (*User, error) {
++	user, tokens := s.browserResult(r.Context(), result)
++	if result.Tokens != nil {
++		s.SetSessionCookies(r, tokens)
++	}
++	web.BindContext(r, result.Context(r.Context()))
+@@ -309,18 +332,13 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -	login := input.Login
 -	password := input.Password
 -	userAgent := input.UserAgent
@@ -4299,7 +4349,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		Login: input.Login, Password: input.Password, Remember: input.Remember,
 +		UserAgent: input.UserAgent, IPAddress: input.IPAddress,
 +	})
-@@ -328,18 +325,3 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -328,18 +346,3 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -		if errors.Is(err, gorm.ErrRecordNotFound) {
 -			// Spend roughly the same bcrypt work here so the missing-user path
 -			// does not return materially faster than the wrong-password path.
@@ -4321,7 +4371,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		// Refresh the Project facade only after the module has committed failure counters.
 +		if state.credential.ID > 0 {
 +			_, _ = s.loadUser(ctx, state.credential.ID)
-@@ -347,9 +329,2 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -347,9 +350,2 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -		return nil, SessionTokens{}, err
 -	}
 -	if user.LockedUntil != nil && user.LockedUntil.UTC().After(now) {
@@ -4333,10 +4383,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	if !user.Active {
 +		switch {
 +		case errors.Is(err, authcore.ErrRateLimited):
-@@ -357 +332 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -357 +353 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -		flow.Set("invalid", "inactive_user")
 +			flow.Set("rate_limited", "rate_limited")
-@@ -359,8 +334,2 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -359,8 +355,2 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -		return nil, SessionTokens{}, ErrInvalidCredentials
 -	}
 -	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
@@ -4347,31 +4397,31 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		if user.LockedUntil != nil && user.LockedUntil.UTC().After(now) {
 +			return nil, SessionTokens{}, ErrRateLimited
 +		case errors.Is(err, authcore.ErrAccountLocked):
-@@ -371,2 +340 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -371,2 +361 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -		}
 -		if limited {
 +		case errors.Is(err, authcore.ErrInvalidCredentials):
-@@ -374 +342,5 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -374 +363,5 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -			flow.Set("rate_limited", "rate_limited")
 +			reason := "invalid_credentials"
 +			if state.credential.ID > 0 && !state.credential.Active {
 +				reason = "inactive_user"
 +			}
 +			flow.Set("invalid", reason)
-@@ -376 +348,3 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -376 +369,3 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -			return nil, SessionTokens{}, ErrRateLimited
 +			return nil, SessionTokens{}, ErrInvalidCredentials
 +		default:
 +			return nil, SessionTokens{}, err
-@@ -378,4 +351,0 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -378,4 +372,0 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -{{- if .Components.Metrics }}
 -		flow.Set("invalid", "invalid_credentials")
 -{{- end }}
 -		return nil, SessionTokens{}, ErrInvalidCredentials
-@@ -383 +353 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -383 +374 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -	tokens, err := s.issueSession(ctx, user, input.Remember, userAgent, ipAddress)
 +	user, err := s.loadUser(ctx, result.AccountID)
-@@ -387,5 +357,5 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -387,5 +378,5 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 -	s.clearFailedLoginState(ctx, normalizedLogin, ipAddress, user)
 -	now = time.Now().UTC()
 -	user.LastLoginAt = &now
@@ -4382,12 +4432,12 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		AccountID: result.AccountID, SessionID: result.Refresh.SessionID(), Username: user.Username, ExpiresAt: expires,
 +	})
 +	if err != nil {
-@@ -393,0 +364,4 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -393,0 +385,4 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 +	tokens := SessionTokens{
 +		AccessToken: access, AccessExpiresAt: expires, RefreshToken: result.Refresh.Encode(),
 +		RefreshExpiresAt: result.ExpiresAt.UTC(), SessionID: result.Refresh.SessionID(),
 +	}
-@@ -399,0 +374,30 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
+@@ -399,0 +395,30 @@ func (s *Service) Authenticate(ctx context.Context, input AuthenticateInput) (*U
 +// localLoginState carries only the observed auth fields until the module commits the login.
 +type localLoginState struct {
 +	credential authcore.Credential
@@ -4418,45 +4468,60 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	return accounts.LocalAccounts.CompleteLogin(ctx, observed, now)
 +}
 +
-@@ -401,0 +406,3 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
+@@ -401,0 +427,3 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
 +	if !s.accounts.AllowSignup {
 +		return nil, ErrSignupDisabled
 +	}
-@@ -415 +422 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
+@@ -415 +443 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
 -	if _, err := s.users.WithContext(ctx).ByEmail(email); err == nil {
 +	if _, err := s.accounts.Views.ByEmail(ctx, email); err == nil {
-@@ -420 +427 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
+@@ -420 +448 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
 -	if _, err := s.users.WithContext(ctx).ByLogin(username); err == nil {
 +	if _, err := s.accounts.Views.ByLogin(ctx, username); err == nil {
-@@ -441 +448 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
+@@ -441 +469 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
 -	tokens, err := s.issueSession(ctx, user, input.Remember, userAgent, ipAddress)
 +	user, tokens, err := s.Authenticate(ctx, AuthenticateInput{Login: user.Username, Password: password, Remember: input.Remember, UserAgent: userAgent, IPAddress: ipAddress})
-@@ -445,6 +451,0 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
+@@ -445,6 +472,0 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
 -	now := time.Now().UTC()
 -	user.LastLoginAt = &now
 -	user.LastSeenAt = &now
 -	if err := s.users.Save(ctx, user); err != nil {
 -		return nil, err
 -	}
-@@ -475 +476 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+@@ -457 +479 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*RegisterR
+-// RefreshSession rotates the current refresh-backed session and returns new tokens.
++// RefreshSession delegates strict refresh ownership, required activity, and CAS rotation to the browser service.
+@@ -459,4 +480,0 @@ func (s *Service) RefreshSession(r web.Context) (*User, SessionTokens, error) {
+-	return s.handleRefreshSession(r, false, true)
+-}
+-
+-func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool) (*User, SessionTokens, error) {
+@@ -467 +485 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-	sessionID, err := s.refreshCookieSessionID(r)
++	result, err := s.browserAuthentication().Refresh(r.Context(), browserCookieValue(r, RefreshCookieName), browserClient(r))
+@@ -470,14 +488,2 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		flow.Set("unauthorized", "invalid_session")
+-{{- end }}
+-		return nil, SessionTokens{}, err
+-	}
+-	user, tokens, err := s.withSerializedRefreshSession(sessionID, func() (*User, SessionTokens, error) {
 -		user, session, refreshSecret, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
-+		user, session, refreshCredential, _, err := s.authenticateRefreshSession(r, allowReplay)
-@@ -478,0 +480,6 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
-+		// Complete required activity writes before consuming the refresh credential.
-+		lastSeenAt := time.Now().UTC()
-+		s.users.TouchProfileLastSeen(r.Context(), user, lastSeenAt)
-+		if err := s.accounts.Views.Touch(r.Context(), user.ID, lastSeenAt); err != nil {
-+			return nil, SessionTokens{}, err
-+		}
-@@ -481,3 +488 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		if err != nil {
+-			return nil, SessionTokens{}, err
+-		}
+-		var tokens SessionTokens
+-		if rotate {
 -			tokens, err = s.rotateRefreshSession(r.Context(), user, session, r.Request().UserAgent(), r.RealIP())
 -		} else if refreshCurrent {
 -			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshSecret, r.Request().UserAgent(), r.RealIP())
-+			tokens, err = s.rotateRefreshSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
-@@ -485 +490 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
++		if errors.Is(err, authgorm.ErrBrowserUnauthorized) {
++			flow.Set("unauthorized", "invalid_session")
+@@ -485,12 +491 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
 -			tokens, err = s.issueAccessOnlyForSession(r.Context(), user, session, r.Request().UserAgent(), r.RealIP())
-+			tokens, err = s.renewAccessForSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
-@@ -490,8 +494,0 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		}
+-		if err != nil {
+-			return nil, SessionTokens{}, err
+-		}
 -		lastSeenAt := time.Now().UTC()
 -		if session.LastSeenAt != nil {
 -			lastSeenAt = session.LastSeenAt.UTC()
@@ -4464,19 +4529,23 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		s.users.TouchProfileLastSeen(r.Context(), user, lastSeenAt)
 -		if err := s.users.PersistLastSeen(r.Context(), user.ID, lastSeenAt); err != nil {
 -			return nil, SessionTokens{}, err
--		}
-@@ -502 +499,5 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
--		flow.Set("unauthorized", "invalid_session")
-+		if errors.Is(err, ErrUnauthorized) {
-+			flow.Set("unauthorized", "invalid_session")
-+		} else {
 +			flow.Set("failed", "infrastructure_error")
-+		}
-@@ -514,0 +516 @@ func (s *Service) Logout(r web.Context) error {
+@@ -498,5 +492,0 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		return user, tokens, nil
+-	})
+-	if err != nil {
+-{{- if .Components.Metrics }}
+-		flow.Set("unauthorized", "invalid_session")
+@@ -504 +494 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		return nil, SessionTokens{}, err
++		return nil, SessionTokens{}, sessionAuthenticationError(err)
+@@ -505,0 +496 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
++	user, tokens := s.browserResult(r.Context(), result)
+@@ -514,0 +506 @@ func (s *Service) Logout(r web.Context) error {
 +
-@@ -518,0 +521 @@ func (s *Service) Logout(r web.Context) error {
+@@ -518,0 +511 @@ func (s *Service) Logout(r web.Context) error {
 +
-@@ -520,5 +523,23 @@ func (s *Service) Logout(r web.Context) error {
+@@ -520,5 +513,23 @@ func (s *Service) Logout(r web.Context) error {
 -	if sessionID := s.sessionIDFromRequest(r); sessionID != "" {
 -		if err := s.sessions.Revoke(r.Context(), sessionID, time.Now().UTC()); err != nil {
 -{{- if .Components.Metrics }}
@@ -4505,12 +4574,12 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	}
 +	if owner != 0 {
 +		if err := s.sessionStore.Revoke(r.Context(), owner, id); err != nil {
-@@ -526,0 +548,2 @@ func (s *Service) Logout(r web.Context) error {
+@@ -526,0 +538,2 @@ func (s *Service) Logout(r web.Context) error {
 +		s.sessions.invalidateSession(r.Context(), id)
 +
-@@ -528,0 +552 @@ func (s *Service) Logout(r web.Context) error {
+@@ -528,0 +542 @@ func (s *Service) Logout(r web.Context) error {
 +
-@@ -542,2 +566,5 @@ func (s *Service) LogoutAll(r web.Context) error {
+@@ -542,2 +556,5 @@ func (s *Service) LogoutAll(r web.Context) error {
 -	userID := s.userIDFromRequest(r)
 -	if userID == 0 {
 +	principal, err := s.principalForRequest(r)
@@ -4518,25 +4587,25 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		if !errors.Is(err, ErrUnauthorized) {
 +			return err
 +		}
-@@ -550 +577 @@ func (s *Service) LogoutAll(r web.Context) error {
+@@ -550 +567 @@ func (s *Service) LogoutAll(r web.Context) error {
 -	if err := s.sessions.RevokeAllForUser(r.Context(), userID, time.Now().UTC()); err != nil {
 +	if err := s.sessions.RevokeAllForUser(r.Context(), principal.AccountID, time.Now().UTC()); err != nil {
-@@ -562 +589 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+@@ -562 +579 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
 -	if _, err := s.users.WithContext(ctx).ByLogin(username); err == nil {
 +	if _, err := s.accounts.Views.ByLogin(ctx, username); err == nil {
-@@ -567 +594 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+@@ -567 +584 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
 -	if _, err := s.users.WithContext(ctx).ByEmail(email); err == nil {
 +	if _, err := s.accounts.Views.ByEmail(ctx, email); err == nil {
-@@ -572,2 +599,3 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+@@ -572,2 +589,3 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
 -	if err := s.validatePassword(password); err != nil {
 -		return nil, err
 +	input := authcore.LocalCredentials{
 +		Username: username, Email: email, Password: password,
 +		DisplayName: displayName, Active: active,
-@@ -575 +603 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+@@ -575 +593 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
 -	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 +	id, err := s.EnrollLocal(ctx, input, s.accounts.Create)
-@@ -579,15 +607 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+@@ -579,15 +597 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
 -	displayName = strings.TrimSpace(displayName)
 -	if displayName == "" {
 -		displayName = strings.TrimSpace(username)
@@ -4553,38 +4622,38 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	return user, nil
 +	return s.loadUser(ctx, id)
-@@ -596 +610 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+@@ -596 +600 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
 -// SetPassword replaces a local auth user's password and clears lockout state.
 +// SetPassword replaces a local credential and atomically invalidates recovery grants and sessions.
-@@ -598,8 +612 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
+@@ -598 +602 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
 -	user, err := s.users.WithContext(ctx).ByLogin(login)
++	user, err := s.accounts.Views.ByLogin(ctx, login)
+@@ -602 +606 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
+-	if err := s.validatePassword(password); err != nil {
++	if err := s.grantEngine(false).ReplacePassword(ctx, user.ID, password); err != nil {
+@@ -605,11 +609 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
+-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 -	if err != nil {
 -		return nil, err
 -	}
--	if err := s.validatePassword(password); err != nil {
--		return nil, err
--	}
--	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-+	user, err := s.accounts.Views.ByLogin(ctx, login)
-@@ -609,4 +616 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
 -	user.PasswordHash = string(hash)
 -	user.FailedLoginAttempts = 0
 -	user.LockedUntil = nil
 -	if err := s.users.Save(ctx, user); err != nil {
-+	if err := s.grantEngine(false).ReplacePassword(ctx, user.ID, password); err != nil {
-@@ -615 +619 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
+-		return nil, err
+-	}
 -	return user, nil
 +	return s.loadUser(ctx, user.ID)
-@@ -619 +623 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
+@@ -619 +613 @@ func (s *Service) SetPassword(ctx context.Context, login, password string) (*Use
 -// BeginOAuthLogin builds the provider authorization URL for one OAuth login flow.
 +// BeginOAuthLogin starts one browser-bound provider login through the module.
-@@ -621,3 +625,2 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
+@@ -621,3 +615,2 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
 -{{- if .Components.Metrics }}
 -	provider := str.Of(providerName).ToLower().Trim().String()
 -	flow := s.beginAuthFlow("oauth_login_start", provider)
 +	{{- if .Components.Metrics }}
 +	flow := s.beginAuthFlow("oauth_login_start", strings.ToLower(strings.TrimSpace(providerName)))
-@@ -625,9 +628,7 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
+@@ -625,9 +618,7 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
 -{{- end }}
 -	url, err := s.beginOAuth(r, providerName, nil)
 -	if err != nil {
@@ -4601,23 +4670,23 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		flow.Set("succeeded", "na")
 +	} else if errors.Is(err, ErrProviderDisabled) {
 +		flow.Set("not_found", "provider_unavailable")
-@@ -635,4 +636,2 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
+@@ -635,4 +626,2 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
 -{{- if .Components.Metrics }}
 -	flow.Set("succeeded", "na")
 -{{- end }}
 -	return url, nil
 +	{{- end }}
 +	return authorizationURL, err
-@@ -641 +640 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
+@@ -641 +630 @@ func (s *Service) BeginOAuthLogin(r web.Context, providerName string) (string, e
 -// BeginOAuthLink builds the provider authorization URL for linking an OAuth identity.
 +// BeginOAuthLink binds a provider flow to the authenticated account and its original active session.
-@@ -643,3 +642,2 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
+@@ -643,3 +632,2 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
 -{{- if .Components.Metrics }}
 -	provider := str.Of(providerName).ToLower().Trim().String()
 -	flow := s.beginAuthFlow("oauth_link_start", provider)
 +	{{- if .Components.Metrics }}
 +	flow := s.beginAuthFlow("oauth_link_start", strings.ToLower(strings.TrimSpace(providerName)))
-@@ -647,9 +645,2 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
+@@ -647,9 +635,2 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
 -{{- end }}
 -	userID := s.userIDFromRequest(r)
 -	if userID == 0 {
@@ -4629,7 +4698,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	url, err := s.beginOAuth(r, providerName, &userID)
 +	{{- end }}
 +	principal, err := s.principalForRequest(r)
-@@ -657,5 +648,3 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
+@@ -657,5 +638,3 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
 -		if errors.Is(err, ErrProviderDisabled) {
 -{{- if .Components.Metrics }}
 -			flow.Set("not_found", "provider_unavailable")
@@ -4638,7 +4707,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		{{- if .Components.Metrics }}
 +		flow.Set("unauthorized", "unauthorized")
 +		{{- end }}
-@@ -664,4 +653,9 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
+@@ -664,4 +643,9 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
 -{{- if .Components.Metrics }}
 -	flow.Set("succeeded", "na")
 -{{- end }}
@@ -4652,24 +4721,29 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	}
 +	{{- end }}
 +	return authorizationURL, err
-@@ -670 +664,2 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
+@@ -670 +654,2 @@ func (s *Service) BeginOAuthLink(r web.Context, providerName string) (string, er
 -func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int64) (string, error) {
 +// beginOAuth writes only the transport cookie around the module's persistent state operation.
 +func (s *Service) beginOAuth(r web.Context, providerName string, link *authcore.Principal) (string, error) {
-@@ -675 +670 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
+@@ -675 +660 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
 -	stateValue, err := randomToken(32)
 +	engine, err := s.oauthEngine()
-@@ -679 +674 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
+@@ -679 +664 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
 -	codeVerifier, err := generateOAuthCodeVerifier()
 +	start, err := engine.Begin(r.Context(), oauthProviderBridge{provider: provider}, authgorm.OAuthStartInput{RedirectTo: r.Query("next"), Link: link})
-@@ -681 +676 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
+@@ -681 +666 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
 -		return "", err
 +		return "", mapOAuthModuleError(err)
-@@ -683,15 +678,5 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
+@@ -683,3 +668,5 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
 -	nonce, err := generateOAuthNonce()
 -	if err != nil {
 -		return "", err
--	}
++	cookie := s.buildCookie(r, oauthBindingCookieName(start.State), start.BrowserBinding, start.ExpiresAt)
++	if provider.Name() == "apple" && strings.EqualFold(strings.TrimSpace(env.Get("AUTH_OAUTH_APPLE_RESPONSE_MODE", "form_post")), "form_post") {
++		// Apple posts the callback across sites, so the proof cookie must support that delivery mode.
++		cookie.SameSite = http.SameSiteNoneMode
++		cookie.Secure = true
+@@ -687,13 +674,2 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
 -	state := &OAuthStateToken{
 -		Provider:     str.Of(provider.Name()).ToLower().Trim().String(),
 -		State:        stateValue,
@@ -4681,34 +4755,29 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	if err := s.oauthStates.WithContext(r.Context()).Save(state); err != nil {
 -		return "", err
-+	cookie := s.buildCookie(r, oauthBindingCookieName(start.State), start.BrowserBinding, start.ExpiresAt)
-+	if provider.Name() == "apple" && strings.EqualFold(strings.TrimSpace(env.Get("AUTH_OAUTH_APPLE_RESPONSE_MODE", "form_post")), "form_post") {
-+		// Apple posts the callback across sites, so the proof cookie must support that delivery mode.
-+		cookie.SameSite = http.SameSiteNoneMode
-+		cookie.Secure = true
-@@ -699 +684,2 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
+-	}
 -	return provider.AuthCodeURL(state, oauthCallbackURL(r, provider.Name()))
 +	r.SetCookie(cookie)
 +	return start.AuthorizationURL, nil
-@@ -702 +688 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
+@@ -702 +678 @@ func (s *Service) beginOAuth(r web.Context, providerName string, linkUserID *int
 -// CompleteOAuthCallback exchanges one OAuth callback and issues or links auth state.
 +// CompleteOAuthCallback requires the flow cookie and delegates state, account, identity and session changes.
-@@ -704,3 +690,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -704,3 +680,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- if .Components.Metrics }}
 -	providerLabel := str.Of(providerName).ToLower().Trim().String()
 -	flow := s.beginAuthFlow("oauth_callback", providerLabel)
 +	{{- if .Components.Metrics }}
 +	flow := s.beginAuthFlow("oauth_callback", strings.ToLower(strings.TrimSpace(providerName)))
-@@ -708 +693 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -708 +683 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- end }}
 +	{{- end }}
-@@ -711 +696 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -711 +686 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- if .Components.Metrics }}
 +		{{- if .Components.Metrics }}
-@@ -713 +698 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -713 +688 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- end }}
 +		{{- end }}
-@@ -716,2 +701,5 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -716,2 +691,5 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -	now := time.Now().UTC()
 -	state, err := s.oauthStates.WithContext(r.Context()).ActiveByProviderState(str.Of(provider.Name()).ToLower().Trim().String(), strings.TrimSpace(stateValue), now)
 +	cookie, err := r.Cookie(oauthBindingCookieName(strings.TrimSpace(stateValue)))
@@ -4716,18 +4785,18 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		return nil, ErrInvalidOAuthState
 +	}
 +	engine, err := s.oauthEngine()
-@@ -719,6 +706,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -719,6 +696,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -		if errors.Is(err, gorm.ErrRecordNotFound) {
 -{{- if .Components.Metrics }}
 -			flow.Set("invalid", "invalid_state")
 -{{- end }}
 -			return nil, ErrInvalidOAuthState
 -		}
-@@ -727 +709,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -727 +699,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -	if err := s.oauthStates.WithContext(r.Context()).MarkUsed(state.ID, now); err != nil {
 +	signer, err := s.accessSigner()
 +	if err != nil {
-@@ -730,18 +713,7 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -730,18 +703,7 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -	callback := OAuthCallback{
 -		Code:         strings.TrimSpace(code),
 -		State:        state.State,
@@ -4753,9 +4822,9 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		for _, name := range []string{AccessCookieName, RefreshCookieName} {
 +			if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
 +				hasCookie = true
-@@ -749 +720,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -749 +710,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -			return nil, err
-@@ -751,3 +722,5 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -751,3 +712,5 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -		user, err := s.users.ByID(r.Context(), *state.LinkUserID)
 -		if err != nil {
 -			return nil, err
@@ -4764,7 +4833,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +			if err != nil && !errors.Is(err, ErrUnauthorized) {
 +				return nil, err
 +			}
-@@ -755,9 +727,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -755,9 +717,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- if .Components.Metrics }}
 -		flow.Set("succeeded", "linked")
 -{{- end }}
@@ -4774,32 +4843,32 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -			RedirectTo: state.RedirectTo,
 -			Linked:     true,
 -		}, nil
-@@ -765 +729,3 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -765 +719,3 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -	user, identity, tokens, err := s.AuthenticateWithProvider(r.Context(), provider, callback, r.Request().UserAgent(), r.RealIP())
 +	result, err := engine.Complete(r.Context(), oauthProviderBridge{provider: provider}, authgorm.OAuthCompleteInput{
 +		State: strings.TrimSpace(stateValue), Code: strings.TrimSpace(code), BrowserBinding: cookie.Value, Principal: principal, UserAgent: r.Request().UserAgent(), IPAddress: r.RealIP(),
 +	})
-@@ -766,0 +733,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -766,0 +723,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 +		err = mapOAuthModuleError(err)
 +		{{- if .Components.Metrics }}
-@@ -767,0 +736,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -767,0 +726,2 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 +		case errors.Is(err, ErrInvalidOAuthState):
 +			flow.Set("invalid", "invalid_state")
-@@ -769 +738,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -769 +728,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- if .Components.Metrics }}
-@@ -771 +740,4 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -771 +730,4 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- end }}
 +		case errors.Is(err, ErrIdentityAlreadyLinked):
 +			flow.Set("conflict", "identity_already_linked")
 +		case errors.Is(err, ErrSignupDisabled):
 +			flow.Set("invalid", "signup_disabled")
-@@ -773 +744,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -773 +734,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- if .Components.Metrics }}
-@@ -775 +745,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -775 +735,0 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- end }}
-@@ -776,0 +747 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -776,0 +737 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 +		{{- end }}
-@@ -779,18 +750,3 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
+@@ -779,18 +740,3 @@ func (s *Service) CompleteOAuthCallback(r web.Context, providerName, stateValue,
 -{{- if .Components.Metrics }}
 -	flow.Set("succeeded", "na")
 -{{- end }}
@@ -4821,7 +4890,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	user, err := s.loadUser(r.Context(), result.AccountID)
 +	if err != nil {
 +		return nil, err
-@@ -798,11 +754,6 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -798,11 +744,6 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	existingIdentity, err := s.identities.WithContext(ctx).ByProviderSubject(identity.Provider, identity.Subject)
 -	if err == nil {
 -			user, userErr := s.users.ByIDFresh(ctx, existingIdentity.UserID)
@@ -4839,9 +4908,9 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		completed.Tokens, err = s.oauthSessionTokens(signer, result.Login)
 +		if err != nil {
 +			return nil, err
-@@ -810 +760,0 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -810 +750,0 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -		return user, existingIdentity, false, nil
-@@ -812,2 +762,6 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -812,2 +752,6 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 -		return nil, nil, false, err
 +	r.SetCookie(s.buildCookie(r, oauthBindingCookieName(strings.TrimSpace(stateValue)), "", time.Unix(0, 0).UTC()))
@@ -4850,7 +4919,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		flow.Set("succeeded", "linked")
 +	} else {
 +		flow.Set("succeeded", "na")
-@@ -815,10 +769,9 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -815,10 +759,9 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	if identity.Email != "" {
 -		user, emailErr := s.users.WithContext(ctx).ByEmail(identity.Email)
 -		if emailErr == nil {
@@ -4870,7 +4939,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	base, err := configuredOAuthBaseURL()
 +	if err != nil {
 +		return nil, err
-@@ -826,14 +779,3 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -826,14 +769,3 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	now := time.Now().UTC()
 -	user := &User{
 -		Username:     s.generateUniqueIdentityUsername(identity),
@@ -4888,7 +4957,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	appID := strings.TrimSpace(s.providers.Policy.AppID)
 +	if appID == "" {
 +		appID = "app"
-@@ -841,2 +783,8 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -841,2 +773,8 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	authIdentity := &AuthIdentity{
 -		UserID: user.ID,
 +	engine, err := authgorm.NewOAuth(s.accounts.Open, s.accounts.OAuth, authgorm.OAuthOptions{
@@ -4899,7 +4968,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	})
 +	if err != nil {
 +		return nil, err
-@@ -844,2 +792,15 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -844,2 +782,15 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	if err := s.refreshIdentity(authIdentity, identity, now); err != nil {
 -		return nil, nil, false, err
 +	return engine.WithBrowserSessions(s.sessionIdleTTL()), nil
@@ -4917,10 +4986,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	access, err := signer.Sign(authsession.Access{AccountID: result.AccountID, SessionID: result.Refresh.SessionID(), Username: result.Username, ExpiresAt: expires})
 +	if err != nil {
 +		return SessionTokens{}, err
-@@ -847 +808 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -847 +798 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -	return user, authIdentity, true, nil
 +	return SessionTokens{AccessToken: access, RefreshToken: result.Refresh.Encode(), AccessExpiresAt: expires, RefreshExpiresAt: result.ExpiresAt.UTC(), SessionID: result.Refresh.SessionID()}, nil
-@@ -850,5 +811,19 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
+@@ -850,5 +801,19 @@ func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, iden
 -// LinkIdentity attaches a provider identity to an existing user without auto-linking by email.
 -func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity ProviderIdentity) (*AuthIdentity, error) {
 -	identity = normalizeProviderIdentity(identity)
@@ -4945,7 +5014,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		return ErrSignupDisabled
 +	default:
 +		return oauthProviderError(err)
-@@ -856 +831,6 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -856 +821,6 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -	user, err := s.users.ByIDFresh(ctx, userID)
 +}
 +
@@ -4953,10 +5022,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +// Public browser sign-in must use BeginOAuthLogin and CompleteOAuthCallback for state and browser proof.
 +func (s *Service) FindOrCreateUserFromProviderIdentity(ctx context.Context, identity ProviderIdentity) (*User, *AuthIdentity, bool, error) {
 +	engine, err := s.oauthEngine()
-@@ -858 +838 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -858 +828 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -		return nil, err
 +		return nil, nil, false, err
-@@ -860,7 +840,8 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -860,7 +830,8 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -	existingIdentity, err := s.identities.WithContext(ctx).ByProviderSubject(identity.Provider, identity.Subject)
 -	if err == nil {
 -		if existingIdentity.UserID != userID {
@@ -4972,10 +5041,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +				return nil, nil, false, lookupErr
 +			}
 +			return user, nil, false, ErrIdentityLinkRequired
-@@ -868 +849 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -868 +839 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -		return existingIdentity, nil
 +		return nil, nil, false, mapOAuthModuleError(err)
-@@ -870 +851,13 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -870 +841,13 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 +	user, err := s.loadUser(ctx, result.AccountID)
 +	if err != nil {
@@ -4990,16 +5059,16 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity ProviderIdentity) (*AuthIdentity, error) {
 +	engine, err := s.oauthEngine()
 +	if err != nil {
-@@ -873,2 +866,3 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -873,2 +856,3 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -	authIdentity := &AuthIdentity{
 -		UserID: user.ID,
 +	result, err := engine.Trusted().LinkAccount(ctx, userID, identity)
 +	if err != nil {
 +		return nil, mapOAuthModuleError(err)
-@@ -876 +870 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -876 +860 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -	if err := s.refreshIdentity(authIdentity, identity, time.Now().UTC()); err != nil {
 +	if _, err := s.loadUser(ctx, userID); err != nil {
-@@ -879,8 +873,2 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -879,8 +863,2 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -	if identity.EmailVerified && user.EmailVerifiedAt == nil && strings.EqualFold(user.Email, identity.Email) {
 -		now := time.Now().UTC()
 -		user.EmailVerifiedAt = &now
@@ -5010,17 +5079,17 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	return authIdentity, nil
 +	linked := AuthIdentity(result)
 +	return &linked, nil
-@@ -889 +877 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
+@@ -889 +867 @@ func (s *Service) LinkIdentity(ctx context.Context, userID int64, identity Provi
 -// UnlinkIdentity removes one linked provider identity when another auth path remains.
 +// UnlinkIdentity preserves privileged server-side account management with the module's final-method protection.
-@@ -891 +879 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -891 +869 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -	identity, err := s.identities.WithContext(ctx).ByProviderSubject(provider, subject)
 +	engine, err := s.oauthEngine()
-@@ -893,3 +880,0 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -893,3 +870,0 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -		if errors.Is(err, gorm.ErrRecordNotFound) {
 -			return ErrIdentityNotFound
 -		}
-@@ -898,4 +883,6 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -898,4 +873,6 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -	if identity.UserID != userID {
 -		return ErrUnauthorized
 -	}
@@ -5031,52 +5100,52 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +// Identities preserves privileged Project metadata reads without exposing this account-ID API as an HTTP capability.
 +func (s *Service) Identities(userID int64) ([]AuthIdentity, error) {
 +	engine, err := s.oauthEngine()
-@@ -903 +890 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -903 +880 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -		return err
 +		return nil, err
-@@ -905 +892 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -905 +882 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -	count, err := s.identities.CountByUserID(userID)
 +	rows, err := engine.Trusted().AccountIdentities(context.Background(), userID)
-@@ -907 +894 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -907 +884 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -		return err
 +		return nil, err
-@@ -909,2 +896,3 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -909,2 +886,3 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -	if count <= 1 && !hasUsableLocalPassword(user) {
 -		return ErrLastAuthMethod
 +	identities := make([]AuthIdentity, 0, len(rows))
 +	for _, row := range rows {
 +		identities = append(identities, AuthIdentity(row))
-@@ -912,6 +900 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
+@@ -912 +890 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -	return s.identities.Delete(identity.ID)
--}
--
++	return identities, nil
+@@ -915,6 +893,2 @@ func (s *Service) UnlinkIdentity(ctx context.Context, userID int64, provider, su
 -// Identities returns the linked provider identities for one user.
 -func (s *Service) Identities(userID int64) ([]AuthIdentity, error) {
 -	return s.identities.ByUserID(userID)
-+	return identities, nil
-@@ -920 +903,2 @@ func (s *Service) Identities(userID int64) ([]AuthIdentity, error) {
+-}
+-
 -// AuthenticateWithProvider resolves one provider identity and issues a local auth session.
 +// AuthenticateWithProvider preserves trusted server integrations that already own their callback proof.
 +// Browser routes use CompleteOAuthCallback instead of bypassing persistent state through this method.
-@@ -922 +906 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -922 +896 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -	identity, err := provider.ResolveIdentity(ctx, callback)
 +	signer, err := s.accessSigner()
-@@ -926,4 +910 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -926,4 +900 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -	if strings.TrimSpace(identity.Provider) == "" {
 -		identity.Provider = provider.Name()
 -	}
 -	user, authIdentity, _, err := s.FindOrCreateUserFromProviderIdentity(ctx, identity)
 +	engine, err := s.oauthEngine()
-@@ -933,2 +914,3 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -933,2 +904,3 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -	if !user.Active {
 -		return nil, nil, SessionTokens{}, ErrUnauthorized
 +	result, err := engine.Trusted().Authenticate(ctx, oauthProviderBridge{provider: provider}, callback, userAgent, ipAddress)
 +	if err != nil {
 +		return nil, nil, SessionTokens{}, mapOAuthModuleError(err)
-@@ -936 +918 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -936 +908 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -	tokens, err := s.issueSession(ctx, user, false, userAgent, ipAddress)
 +	user, err := s.loadUser(ctx, result.AccountID)
-@@ -940,10 +922,2 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -940,10 +912,2 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -	now := time.Now().UTC()
 -	user.LastLoginAt = &now
 -	user.LastSeenAt = &now
@@ -5089,11 +5158,11 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	if err := s.users.Save(ctx, user); err != nil {
 +	tokens, err := s.oauthSessionTokens(signer, result.Login)
 +	if err != nil {
-@@ -952 +926,2 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -952 +916,2 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -	return user, authIdentity, tokens, nil
 +	identity := AuthIdentity(result.Identity)
 +	return user, &identity, tokens, nil
-@@ -953,0 +929,35 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -953,0 +919,35 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 +
 +// CurrentIdentities reads metadata for the authenticated session instead of accepting a browser account ID.
 +func (s *Service) CurrentIdentities(r web.Context) ([]AuthIdentity, error) {
@@ -5129,10 +5198,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	return mapOAuthModuleError(engine.Unlink(r.Context(), principal, provider, subject))
 +}
 +
-@@ -956 +966 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
+@@ -956 +956 @@ func (s *Service) AuthenticateWithProvider(ctx context.Context, provider OAuthPr
 -// ChangePassword updates the current user's password and revokes other sessions.
 +// ChangePassword replaces the current credential while preserving the caller's verified session.
-@@ -962,25 +972 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
+@@ -962,25 +962 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
 -	userID := s.userIDFromRequest(r)
 -	currentSessionID := s.sessionIDFromRequest(r)
 -	if userID == 0 || currentSessionID == "" {
@@ -5159,7 +5228,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
 +	principal, err := s.principalForRequest(r)
-@@ -990,5 +976,3 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
+@@ -990,5 +966,3 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
 -	user.PasswordHash = string(hash)
 -	now := time.Now().UTC()
 -	user.LastSeenAt = &now
@@ -5168,16 +5237,16 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	err = s.grantEngine(false).ChangePassword(r.Context(), principal.AccountID, principal.SessionID, currentPassword, newPassword)
 +	if errors.Is(err, authcore.ErrInvalidGrant) {
 +		return nil, ErrInvalidCredentials
-@@ -996 +980 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
+@@ -996 +970 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
 -	if err := s.sessions.RevokeAllForUserExcept(r.Context(), userID, currentSessionID, now); err != nil {
 +	if err != nil {
-@@ -1002 +986 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
+@@ -1002 +976 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
 -	return user, nil
 +	return s.loadUser(r.Context(), principal.AccountID)
-@@ -1005 +989 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
+@@ -1005 +979 @@ func (s *Service) ChangePassword(r web.Context, currentPassword, newPassword str
 -// UpdateProfile updates the current user's editable account fields.
 +// UpdateProfile commits Project profile fields with recovery-address invalidation in one transaction.
-@@ -1007,7 +991,3 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1007,7 +981,3 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	userID := s.userIDFromRequest(r)
 -	if userID == 0 {
 -		return nil, ErrUnauthorized
@@ -5188,17 +5257,17 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	principal, err := s.principalForRequest(r)
 +	if err != nil {
 +		return nil, err
-@@ -1015,2 +995 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1015,2 +985 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	displayName = strings.TrimSpace(displayName)
 -	email = strings.TrimSpace(email)
 +	displayName, email = strings.TrimSpace(displayName), strings.ToLower(strings.TrimSpace(email))
-@@ -1020 +999 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1020 +989 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	existingUser, err := s.users.WithContext(r.Context()).ByEmail(email)
 +	existing, err := s.accounts.Views.ByEmail(r.Context(), email)
-@@ -1022 +1001 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1022 +991 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	case err == nil && existingUser.ID != user.ID:
 +	case err == nil && existing.ID != principal.AccountID:
-@@ -1027,5 +1006,3 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1027,5 +996,3 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	emailChanged := !strings.EqualFold(strings.TrimSpace(user.Email), email)
 -	user.DisplayName = displayName
 -	user.Email = email
@@ -5207,7 +5276,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	db, err := s.accounts.Open()
 +	if err != nil {
 +		return nil, err
-@@ -1033,3 +1010,10 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1033,3 +1000,10 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	now := time.Now().UTC()
 -	user.LastSeenAt = &now
 -	if err := s.users.Save(r.Context(), user); err != nil {
@@ -5221,13 +5290,13 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		return nil, ErrUnauthorized
 +	}
 +	if err != nil {
-@@ -1038 +1022 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1038 +1012 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -	return user, nil
 +	return s.loadUser(r.Context(), principal.AccountID)
-@@ -1041 +1025 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
+@@ -1041 +1015 @@ func (s *Service) UpdateProfile(r web.Context, displayName, email string) (*User
 -// RequestPasswordReset issues a new password reset grant for a local user.
 +// RequestPasswordReset commits an address-bound recovery grant before App-owned delivery.
-@@ -1047,29 +1031 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
+@@ -1047,29 +1021 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
 -	normalizedLogin := normalizeLoginIdentifier(login)
 -	if normalizedLogin == "" {
 -{{- if .Components.Metrics }}
@@ -5258,9 +5327,9 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	rawToken, err := randomToken(32)
 +	result, err := s.grantEngine(exposePasswordResetToken()).RequestPasswordReset(ctx, login, authcore.GrantClient{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
-@@ -1076,0 +1033 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
+@@ -1076,0 +1023 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
 +		s.reportGrantFailure("password_reset_request", err)
-@@ -1079,24 +1036,2 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
+@@ -1079,24 +1026,2 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
 -	reset := &PasswordResetToken{
 -		UserID:    user.ID,
 -		TokenHash: hashOpaqueToken(rawToken),
@@ -5287,13 +5356,13 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		return rawToken, nil
 +	if result.DeliveryError != nil {
 +		s.reportGrantFailure("password_reset_delivery", result.DeliveryError)
-@@ -1107 +1042 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
+@@ -1107 +1032 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
 -	return "", nil
 +	return result.Token, nil
-@@ -1110 +1045 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
+@@ -1110 +1035 @@ func (s *Service) RequestPasswordReset(ctx context.Context, login, userAgent, ip
 -// RequestEmailVerification issues a new email verification grant for the current user.
 +// RequestEmailVerification issues a grant for the account verified by the authoritative request principal.
-@@ -1116,19 +1051,3 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
+@@ -1116,19 +1041,3 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
 -	userID := s.userIDFromRequest(r)
 -	if userID == 0 {
 -{{- if .Components.Metrics }}
@@ -5316,10 +5385,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	principal, err := s.principalForRequest(r)
 +	if err != nil {
 +		return "", err
-@@ -1136 +1055 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
+@@ -1136 +1045 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
 -	verificationToken, err := s.issueEmailVerification(r.Context(), user, r.Request().UserAgent(), r.RealIP())
 +	result, err := s.grantEngine(exposeEmailVerificationToken()).RequestEmailVerification(r.Context(), principal.AccountID, authcore.GrantClient{UserAgent: r.Request().UserAgent(), IPAddress: normalizeIPAddress(r.RealIP())})
-@@ -1140,5 +1059,2 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
+@@ -1140,5 +1049,2 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
 -	if verificationToken != "" {
 -{{- if .Components.Metrics }}
 -		flow.Set("succeeded", "token_issued")
@@ -5327,20 +5396,20 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		return verificationToken, nil
 +	if result.DeliveryError != nil {
 +		s.reportGrantFailure("email_verification_delivery", result.DeliveryError)
-@@ -1149 +1065 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
+@@ -1149 +1055 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
 -	return "", nil
 +	return result.Token, nil
-@@ -1151,0 +1068,2 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
+@@ -1151,0 +1058,2 @@ func (s *Service) RequestEmailVerification(r web.Context) (string, error) {
 +// issueEmailVerification starts post-enrollment verification for a trusted committed account.
 +
-@@ -1153,5 +1071 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1153,5 +1061 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -	now := time.Now().UTC()
 -	if err := s.verifications.WithContext(ctx).RevokeActiveForUser(user.ID, now); err != nil {
 -		return "", err
 -	}
 -	rawToken, err := randomToken(32)
 +	result, err := s.grantEngine(exposeEmailVerificationToken()).RequestEmailVerification(ctx, user.ID, authcore.GrantClient{UserAgent: userAgent, IPAddress: normalizeIPAddress(ipAddress)})
-@@ -1161,6 +1075,2 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1161,6 +1065,2 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -	verification := &EmailVerificationToken{
 -		UserID:    user.ID,
 -		TokenHash: hashOpaqueToken(rawToken),
@@ -5349,7 +5418,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		IPAddress: normalizeIPAddress(ipAddress),
 +	if result.DeliveryError != nil {
 +		s.reportGrantFailure("email_verification_delivery", result.DeliveryError)
-@@ -1168,2 +1078,12 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1168,2 +1068,12 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -	if err := s.verifications.WithContext(ctx).Save(verification); err != nil {
 -		return "", err
 +	return result.Token, nil
@@ -5364,7 +5433,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +func (s *Service) reportGrantFailure(flow string, err error) {
 +	if s.logger != nil {
 +		s.logger.Error().Err(err).Str("auth_flow", flow).Msg("auth account flow failed")
-@@ -1171,8 +1091,10 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1171,8 +1081,10 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -	if err := s.delivery.SendEmailVerification(ctx, EmailVerificationDelivery{
 -		User:      user,
 -		RawToken:  rawToken,
@@ -5383,7 +5452,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	user, err := delivery.service.loadUser(ctx, message.AccountID)
 +	if err != nil {
 +		return err
-@@ -1180,2 +1102,10 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1180,2 +1092,10 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -	if exposeEmailVerificationToken() {
 -		return rawToken, nil
 +	recipient := *user
@@ -5396,23 +5465,23 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	user, err := delivery.service.loadUser(ctx, message.AccountID)
 +	if err != nil {
 +		return err
-@@ -1183 +1113,3 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1183 +1103,3 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -	return "", nil
 +	recipient := *user
 +	recipient.Email = message.Recipient
 +	return delivery.service.delivery.SendEmailVerification(ctx, EmailVerificationDelivery{User: &recipient, RawToken: message.Token.Encode(), ExpiresAt: message.ExpiresAt.UTC().Format(time.RFC3339), UserAgent: message.Client.UserAgent, IPAddress: message.Client.IPAddress})
-@@ -1186 +1118 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
+@@ -1186 +1108 @@ func (s *Service) issueEmailVerification(ctx context.Context, user *User, userAg
 -// ResetPassword redeems a password reset grant and revokes active sessions.
 +// ResetPassword atomically claims recovery, replaces the credential, and revokes existing sessions.
-@@ -1192,2 +1124,2 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
+@@ -1192,2 +1114,2 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
 -	token = strings.TrimSpace(token)
 -	if token == "" {
 +	err := s.grantEngine(false).ResetPassword(ctx, token, newPassword)
 +	if errors.Is(err, authcore.ErrInvalidGrant) {
-@@ -1199,36 +1131 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
+@@ -1199,2 +1120,0 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
 -	now := time.Now().UTC()
 -	reset, err := s.resets.WithContext(ctx).ActiveByTokenHash(hashOpaqueToken(token), now)
--	if err != nil {
+@@ -1202,33 +1121,0 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
 -		if errors.Is(err, gorm.ErrRecordNotFound) {
 -{{- if .Components.Metrics }}
 -			flow.Set("invalid", "invalid_token")
@@ -5446,11 +5515,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		return err
 -	}
 -	if err := s.sessions.RevokeAllForUser(ctx, user.ID, now); err != nil {
-+	if err != nil {
-@@ -1243 +1140 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
+@@ -1243 +1130 @@ func (s *Service) ResetPassword(ctx context.Context, token, newPassword string)
 -// VerifyEmail redeems an email verification grant and sets the user's verified timestamp.
 +// VerifyEmail verifies only the address captured by the single-use grant.
-@@ -1249,14 +1146,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
+@@ -1249,14 +1136,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
 -	token = strings.TrimSpace(token)
 -	if token == "" {
 -{{- if .Components.Metrics }}
@@ -5467,7 +5535,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -{{- end }}
 +	if err := s.grantEngine(false).VerifyEmail(ctx, token); err != nil {
 +		if errors.Is(err, authcore.ErrInvalidGrant) {
-@@ -1267,5 +1152,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
+@@ -1267,5 +1142,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
 -	user, err := s.users.ByIDFresh(ctx, verification.UserID)
 -	if err != nil || !user.Active {
 -{{- if .Components.Metrics }}
@@ -5475,80 +5543,80 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -{{- end }}
 +	parsed, err := authcore.ParseVerificationToken(token)
 +	if err != nil {
-@@ -1274,3 +1156,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
+@@ -1274,3 +1146,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
 -	user.EmailVerifiedAt = &now
 -	user.LastSeenAt = &now
 -	if err := s.users.Save(ctx, user); err != nil {
 +	db, err := s.accounts.Open()
 +	if err != nil {
-@@ -1279 +1160,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
+@@ -1279 +1150,2 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
 -	if err := s.verifications.WithContext(ctx).MarkUsed(verification.ID, now); err != nil {
 +	var record struct{ UserID int64 }
 +	if err := db.WithContext(ctx).Table("auth_email_verifications").Select("user_id").Where("token_hash = ?", parsed.Digest()).Take(&record).Error; err != nil {
-@@ -1285 +1167 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
+@@ -1285 +1157 @@ func (s *Service) VerifyEmail(ctx context.Context, token string) (*User, error)
 -	return user, nil
 +	return s.loadUser(ctx, record.UserID)
-@@ -1289,0 +1172 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1289,0 +1162 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1292,0 +1176 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1292,0 +1166 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1294,2 +1178,3 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1294,2 +1168,3 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 -	userID := s.userIDFromRequest(r)
 -	if userID == 0 {
 +	principal, err := s.principalForRequest(r)
 +	if err != nil {
 +
-@@ -1297,0 +1183 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1297,0 +1173 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1299 +1185 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1299 +1175 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 -		return false, ErrUnauthorized
 +		return false, err
-@@ -1302,0 +1189 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1302,0 +1179 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1304,0 +1192 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1304,0 +1182 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1309,0 +1198 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1309,0 +1188 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1311,0 +1201 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1311,0 +1191 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1315 +1205,2 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1315 +1195,2 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 -	if session.UserID != userID {
 +	if session.UserID != principal.AccountID {
 +
-@@ -1317,0 +1209 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1317,0 +1199 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1321 +1213 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1321 +1203 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 -	if err := s.sessions.Revoke(r.Context(), sessionID, time.Now().UTC()); err != nil {
 +	if err := s.sessionStore.Revoke(r.Context(), principal.AccountID, sessionID); err != nil {
-@@ -1324 +1216,2 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1324 +1206,2 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 -	current := sessionID == s.sessionIDFromRequest(r)
 +	s.sessions.invalidateSession(r.Context(), sessionID)
 +	current := sessionID == principal.SessionID
-@@ -1326,0 +1220 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1326,0 +1210 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1328,0 +1223 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1328,0 +1213 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1330,0 +1226 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1330,0 +1216 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1332,0 +1229 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1332,0 +1219 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1344,2 +1241,2 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
+@@ -1344,2 +1231,2 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
 -	userID := s.userIDFromRequest(r)
 -	if userID == 0 {
 +	principal, err := s.principalForRequest(r)
 +	if err != nil {
-@@ -1349 +1246 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
+@@ -1349 +1236 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
 -		return nil, ErrUnauthorized
 +		return nil, err
-@@ -1351,2 +1248,2 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
+@@ -1351,2 +1238,2 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
 -	currentSessionID := s.sessionIDFromRequest(r)
 -	sessions, err := s.sessions.WithContext(r.Context()).ActiveByUserID(userID, time.Now().UTC())
 +	currentSessionID := principal.SessionID
 +	sessions, err := s.sessionStore.ActiveForAccount(r.Context(), principal.AccountID, time.Now().UTC())
-@@ -1358 +1255 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
+@@ -1358 +1245 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
 -		out = append(out, sanitizeSession(&sessions[i], currentSessionID))
 +		out = append(out, sanitizeSession((*AuthSession)(&sessions[i]), currentSessionID))
-@@ -1372,2 +1269,5 @@ func (s *Service) CleanupExpiredSessions(now time.Time) (int64, error) {
+@@ -1372,2 +1259,5 @@ func (s *Service) CleanupExpiredSessions(now time.Time) (int64, error) {
 -func (s *Service) CleanupExpiredPasswordResets(now time.Time) (int64, error) {
 -	return s.resets.WithContext(context.Background()).CleanupExpired(now)
 +func (s *Service) CleanupExpiredPasswordResets(now time.Time) (int64,error) {
@@ -5556,7 +5624,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 + if err != nil { return 0,err }
 + result := db.WithContext(context.Background()).Where("expires_at <= ? OR used_at IS NOT NULL",now.UTC()).Delete(&PasswordResetToken{})
 + return result.RowsAffected,result.Error
-@@ -1377,2 +1277,5 @@ func (s *Service) CleanupExpiredPasswordResets(now time.Time) (int64, error) {
+@@ -1377,2 +1267,5 @@ func (s *Service) CleanupExpiredPasswordResets(now time.Time) (int64, error) {
 -func (s *Service) CleanupExpiredEmailVerifications(now time.Time) (int64, error) {
 -	return s.verifications.WithContext(context.Background()).CleanupExpired(now)
 +func (s *Service) CleanupExpiredEmailVerifications(now time.Time) (int64,error) {
@@ -5564,7 +5632,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 + if err != nil { return 0,err }
 + result := db.WithContext(context.Background()).Where("expires_at <= ? OR used_at IS NOT NULL",now.UTC()).Delete(&EmailVerificationToken{})
 + return result.RowsAffected,result.Error
-@@ -1382,2 +1285,5 @@ func (s *Service) CleanupExpiredEmailVerifications(now time.Time) (int64, error)
+@@ -1382,2 +1275,5 @@ func (s *Service) CleanupExpiredEmailVerifications(now time.Time) (int64, error)
 -func (s *Service) CleanupExpiredLoginAttempts(now time.Time) (int64, error) {
 -	return s.attempts.WithContext(context.Background()).CleanupExpired(now)
 +func (s *Service) CleanupExpiredLoginAttempts(now time.Time) (int64,error) {
@@ -5572,11 +5640,11 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 + if err != nil { return 0,err }
 + result := db.WithContext(context.Background()).Where("blocked_until IS NOT NULL AND blocked_until <= ?",now.UTC()).Delete(&LoginAttempt{})
 + return result.RowsAffected,result.Error
-@@ -1388,0 +1295,3 @@ func (s *Service) CleanupExpiredOAuthStates(now time.Time) (int64, error) {
+@@ -1388,0 +1285,3 @@ func (s *Service) CleanupExpiredOAuthStates(now time.Time) (int64, error) {
 + {{- if .Render.AuthModule }}
 + if !s.providers.Policy.Cleanup { return 0, nil }
 + {{- end }}
-@@ -1418 +1327,12 @@ func (s *Service) Cleanup(context.Context) error {
+@@ -1418 +1317,12 @@ func (s *Service) Cleanup(context.Context) error {
 -// SetSessionCookies writes the access and refresh cookies for the given session.
 +// browserCookies uses the App's trusted transport setting and its established cookie names.
 +func browserCookies(r web.Context) authweb.Cookies {
@@ -5590,24 +5658,24 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +}
 +
 +// SetSessionCookies writes the session credentials authorized for this response.
-@@ -1420,4 +1340 @@ func (s *Service) SetSessionCookies(r web.Context, tokens SessionTokens) {
+@@ -1420,4 +1330 @@ func (s *Service) SetSessionCookies(r web.Context, tokens SessionTokens) {
 -	r.SetCookie(s.buildCookie(r, AccessCookieName, tokens.AccessToken, tokens.AccessExpiresAt))
 -	if strings.TrimSpace(tokens.RefreshToken) != "" {
 -		r.SetCookie(s.buildCookie(r, RefreshCookieName, tokens.RefreshToken, tokens.RefreshExpiresAt))
 -	}
 +	browserCookies(r).Write(r.ResponseWriter(), browserSessionTokens(tokens))
-@@ -1426 +1343 @@ func (s *Service) SetSessionCookies(r web.Context, tokens SessionTokens) {
+@@ -1426 +1333 @@ func (s *Service) SetSessionCookies(r web.Context, tokens SessionTokens) {
 -// ClearSessionCookies clears the generated auth cookies from the response.
 +// ClearSessionCookies expires the App's access and refresh cookies at their original scope.
-@@ -1428,3 +1345 @@ func (s *Service) ClearSessionCookies(r web.Context) {
+@@ -1428,3 +1335 @@ func (s *Service) ClearSessionCookies(r web.Context) {
 -	expired := time.Unix(0, 0).UTC()
 -	r.SetCookie(s.buildCookie(r, AccessCookieName, "", expired))
 -	r.SetCookie(s.buildCookie(r, RefreshCookieName, "", expired))
 +	browserCookies(r).Clear(r.ResponseWriter())
-@@ -1457 +1372 @@ func (s *Service) EnsureBootstrapUserFromEnv() (bool, error) {
+@@ -1457 +1362 @@ func (s *Service) EnsureBootstrapUserFromEnv() (bool, error) {
 -	if _, err := s.users.WithContext(context.Background()).ByLogin(username); err == nil {
 +	if _, err := s.accounts.Views.ByLogin(context.Background(), username); err == nil {
-@@ -1474,8 +1389,9 @@ func (s *Service) EnsureBootstrapUserFromEnv() (bool, error) {
+@@ -1474,8 +1379,9 @@ func (s *Service) EnsureBootstrapUserFromEnv() (bool, error) {
 -	user := &User{
 -		Username:     username,
 -		Email:        email,
@@ -5625,61 +5693,47 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +        return nil
 +	})
 +	if err != nil {
-@@ -1533,2 +1449,3 @@ func sanitizeSession(session *AuthSession, currentSessionID string) TokenSession
+@@ -1533,20 +1439,2 @@ func sanitizeSession(session *AuthSession, currentSessionID string) TokenSession
 -func (s *Service) authenticateRequest(r web.Context) (*User, error) {
 -	if user, err := s.userFromAccessCookie(r); err == nil {
-+func (s *Service) authenticateRequest(r web.Context) (*User, string, error) {
-+	user, sessionID, err := s.userFromAccessCookie(r)
-+	if err == nil {
-@@ -1538 +1455,7 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-{{- if .Components.Metrics }}
+-		s.noteAuthFlow("request_auth", "succeeded", "access_cookie", "na")
+-{{- end }}
 -		return user, nil
-+		return user, sessionID, nil
-+	}
-+	if !errors.Is(err, ErrUnauthorized) {
-+{{- if .Components.Metrics }}
-+		s.noteAuthFlow("request_auth", "failed", "infrastructure_error", "na")
-+{{- end }}
-+		return nil, "", err
-@@ -1540 +1463 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-	}
 -	user, _, err := s.handleRefreshSession(r, true, false)
-+	user, tokens, err := s.handleRefreshSession(r, true, false)
-@@ -1543 +1466,5 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-	if err != nil {
+-{{- if .Components.Metrics }}
 -		s.noteAuthFlow("request_auth", "unauthorized", "invalid_session", "na")
-+		if errors.Is(err, ErrUnauthorized) {
-+			s.noteAuthFlow("request_auth", "unauthorized", "invalid_session", "na")
-+		} else {
-+			s.noteAuthFlow("request_auth", "failed", "infrastructure_error", "na")
-+		}
-@@ -1546 +1473 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-{{- end }}
+-		s.logAuthRequestDebug(r, "request_auth_failed", "refresh_fallback_rejected", nil, nil, nil, time.Now().UTC())
 -		return nil, err
-+		return nil, "", err
-@@ -1551 +1478 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-	}
+-{{- if .Components.Metrics }}
+-	s.noteAuthFlow("request_auth", "succeeded", "refresh_fallback", "na")
+-{{- end }}
 -	return user, nil
-+	return user, tokens.SessionID, nil
-@@ -1554 +1481 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-}
++// appBrowserAccounts preserves the Project's typed public profile and authoritative eligibility view.
++type appBrowserAccounts struct{ service *Service }
+@@ -1554,35 +1442,3 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
 -func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
-+func (s *Service) userFromAccessCookie(r web.Context) (*User, string, error) {
-@@ -1558 +1485 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	cookie, err := r.Cookie(AccessCookieName)
+-	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "missing_access_cookie", nil, nil, nil, time.Now().UTC())
 -		return nil, ErrUnauthorized
-+		return nil, "", ErrUnauthorized
-@@ -1560 +1487 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	}
 -	claims, err := s.parseAccessToken(cookie.Value)
-+	signer, err := s.accessSigner()
-@@ -1562,2 +1489 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	if err != nil {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "invalid_access_token", nil, nil, nil, time.Now().UTC())
 -		return nil, ErrUnauthorized
-+		return nil, "", err
-@@ -1565 +1491 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	}
 -	session, err := s.sessions.ByID(r.Context(), claims.SessionID)
-+	row, err := s.sessionStore.Authenticate(r.Context(), signer, cookie.Value)
-@@ -1567,2 +1493,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	if err != nil {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_not_found", claims, nil, nil, time.Now().UTC())
 -		return nil, ErrUnauthorized
-+		s.logAuthRequestDebug(r, "access_cookie_rejected", "invalid_or_inactive_session", nil, nil, nil, time.Now().UTC())
-+		return nil, "", sessionAuthenticationError(err)
-@@ -1569,0 +1496 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
-+	session := (*AuthSession)(&row)
-@@ -1571,13 +1498,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	}
+-	now := time.Now().UTC()
 -	if session.RevokedAt != nil {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_revoked", claims, session, nil, now)
 -		return nil, ErrUnauthorized
@@ -5693,47 +5747,41 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		return nil, ErrUnauthorized
 -	}
 -	user, err := s.users.ByIDProfile(r.Context(), claims.UserID)
-+	claims := &accessClaims{AccountID: row.UserID, SessionID: row.ID}
-+	user, err := s.eligibleUser(r.Context(), row.UserID)
-@@ -1585,2 +1501,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
--		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_not_found", claims, session, nil, now)
--		return nil, ErrUnauthorized
-+		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_unavailable", claims, session, nil, now)
-+		return nil, "", err
-@@ -1588,4 +1504,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
--	active, err := s.users.Active(r.Context(), claims.UserID)
 -	if err != nil {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_not_found", claims, session, nil, now)
 -		return nil, ErrUnauthorized
-+	if err := s.persistRequestLastSeen(r.Context(), user, session, now); err != nil {
-+		return nil, "", err
-@@ -1593,3 +1507,10 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	}
+-	active, err := s.users.Active(r.Context(), claims.UserID)
++// Profile maps only the safe Project view into browser eligibility without exposing credentials.
++func (accounts appBrowserAccounts) Profile(ctx context.Context, id int64) (authgorm.BrowserAccount[*User], error) {
++	user, err := accounts.service.accounts.Views.Profile(ctx, id)
+@@ -1590,6 +1446 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_not_found", claims, session, nil, now)
+-		return nil, ErrUnauthorized
+-	}
 -	if !active {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_inactive", claims, session, user, now)
 -		return nil, ErrUnauthorized
-+	if refreshCookie, cookieErr := r.Cookie(RefreshCookieName); cookieErr == nil {
-+		if refresh, parseErr := authsession.ParseRefreshToken(refreshCookie.Value); parseErr == nil && refresh.SessionID() == row.ID {
-+			tokens, recoveryErr := s.recoverBrowserSession(r.Context(), user, session, refresh.Encode(), r.Request().UserAgent(), r.RealIP(), false)
-+			if recoveryErr != nil && !errors.Is(recoveryErr, ErrUnauthorized) {
-+				return nil, "", recoveryErr
-+			}
-+			if recoveryErr == nil && tokens.RefreshToken != "" {
-+				s.SetSessionCookies(r, tokens)
-+			}
-+		}
-@@ -1597,3 +1518 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++		return authgorm.BrowserAccount[*User]{}, err
+@@ -1597,3 +1448 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -	user.Active = active
 -	s.persistRequestLastSeen(r.Context(), user, session, now)
 -	return user, nil
-+	return user, row.ID, nil
-@@ -1608 +1527 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
++	return authgorm.BrowserAccount[*User]{ID: user.ID, Username: user.Username, Active: user.Active, LastSeenAt: user.LastSeenAt, Profile: user}, nil
+@@ -1602,68 +1451,3 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*User, *AuthSession, string, bool, error) {
+-	cookie, err := r.Cookie(RefreshCookieName)
+-	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "missing_refresh_cookie", nil, nil, nil, time.Now().UTC())
+-		return nil, nil, "", false, ErrUnauthorized
+-	}
 -	sessionID, secret, err := parseRefreshToken(cookie.Value)
-+	refresh, err := authsession.ParseRefreshToken(cookie.Value)
-@@ -1613 +1532,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if err != nil {
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "invalid_refresh_token", nil, nil, nil, time.Now().UTC())
+-		return nil, nil, "", false, ErrUnauthorized
+-	}
 -	session, err := s.sessions.ByIDFresh(r.Context(), sessionID)
-+	client := gormsession.Client{UserAgent: strings.TrimSpace(r.Request().UserAgent()), IPAddress: normalizeIPAddress(r.RealIP())}
-+	row, err := s.browserSessions().AuthenticateRefresh(r.Context(), refresh, client, allowReplay)
-@@ -1615,11 +1535 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if err != nil {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_not_found", &accessClaims{SessionID: sessionID}, nil, nil, time.Now().UTC())
 -		return nil, nil, "", false, ErrUnauthorized
 -	}
@@ -5745,17 +5793,11 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	if !session.ExpiresAt.UTC().After(now) {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_expired", &accessClaims{SessionID: sessionID}, session, nil, now)
 -		return nil, nil, "", false, ErrUnauthorized
-+		return nil, nil, "", false, sessionAuthenticationError(err)
-@@ -1627,3 +1537,5 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	}
 -	if s.sessionIdleExpired(session, now) {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_idle_expired", &accessClaims{SessionID: sessionID}, session, nil, now)
 -		return nil, nil, "", false, ErrUnauthorized
-+	session := (*AuthSession)(&row)
-+
-+	user, err := s.eligibleUser(r.Context(), session.UserID)
-+	if err != nil {
-+		return nil, nil, "", false, err
-@@ -1631,22 +1543,8 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	}
 -	if hashRefreshSecret(secret) != session.RefreshTokenHash {
 -		if allowReplay && s.allowRefreshGraceReplay(session, r.Request().UserAgent(), r.RealIP(), now) {
 -			user, err := s.users.ByIDProfile(r.Context(), session.UserID)
@@ -5778,60 +5820,53 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		}
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "refresh_hash_mismatch", &accessClaims{SessionID: sessionID}, session, nil, now)
 -		return nil, nil, "", false, ErrUnauthorized
-+	return user, session, refresh.Encode(), true, nil
-+}
-+
-+// eligibleUser reads account eligibility and the safe profile in one authoritative query.
-+func (s *Service) eligibleUser(ctx context.Context, id int64) (*User, error) {
-+	user, err := s.accounts.Views.Profile(ctx, id)
-+	if errors.Is(err, gorm.ErrRecordNotFound) {
-+		return nil, ErrUnauthorized
-@@ -1654 +1551,0 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	}
 -	user, err := s.users.ByIDProfile(r.Context(), session.UserID)
-@@ -1656,2 +1553 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if err != nil {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
 -		return nil, nil, "", false, ErrUnauthorized
-+		return nil, err
-@@ -1659,4 +1555,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	}
 -	active, err := s.users.Active(r.Context(), session.UserID)
 -	if err != nil {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
 -		return nil, nil, "", false, ErrUnauthorized
-+	if !user.Active {
-+		return nil, ErrUnauthorized
-@@ -1664,3 +1558,8 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	}
 -	if !active {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
 -		return nil, nil, "", false, ErrUnauthorized
-+    s.users.cacheProfileUser(ctx,user)
-+	return user, nil
-+}
-+
-+// sessionAuthenticationError preserves operational failures for retryable HTTP responses.
-+func sessionAuthenticationError(err error) error {
-+	if errors.Is(err, gormsession.ErrInactive) || errors.Is(err, authsession.ErrInvalidAccess) {
-+		return ErrUnauthorized
-@@ -1668,2 +1567 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	}
 -	user.Active = active
 -	return user, session, secret, true, nil
-+	return err
-@@ -1677 +1575 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
++// Touch leaves the Project's targeted account activity implementation in control of its own model.
++func (accounts appBrowserAccounts) Touch(ctx context.Context, id int64, at time.Time) error {
++	return accounts.service.accounts.Views.Touch(ctx, id, at)
+@@ -1672,11 +1456,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+-	cookie, err := r.Cookie(RefreshCookieName)
+-	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+-		return "", ErrUnauthorized
+-	}
 -	sessionID, _, err := parseRefreshToken(cookie.Value)
-+	refresh, err := authsession.ParseRefreshToken(cookie.Value)
-@@ -1681 +1579 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+-	if err != nil {
+-		return "", ErrUnauthorized
+-	}
 -	return sessionID, nil
-+	return refresh.SessionID(), nil
-@@ -1685,3 +1583,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-}
++// appAccessCredentials evaluates App signing configuration only when the browser operation needs it.
++type appAccessCredentials struct{ service *Service }
+@@ -1684,6 +1459,3 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+-func (s *Service) issueSession(ctx context.Context, user *User, remember bool, userAgent, ipAddress string) (SessionTokens, error) {
 -	sessionID, err := randomToken(24)
 -	if err != nil {
 -		return SessionTokens{}, err
-+	ttl := s.refreshTTL()
-+	if remember {
-+		ttl = s.rememberSessionTTL()
-@@ -1689 +1587 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-	}
 -	refreshSecret, err := randomToken(32)
-+	row, refresh, err := s.browserSessions().Create(ctx, user.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
-@@ -1693,18 +1591 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
++// Verify preserves the App's existing key defaults and configuration failure timing.
++func (tokens appAccessCredentials) Verify(encoded string) (authsession.Access, error) {
++	signer, err := tokens.service.accessSigner()
+@@ -1691,18 +1463 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-		return SessionTokens{}, err
+-	}
 -	now := time.Now().UTC()
 -	sessionTTL := s.refreshTTL()
 -	if remember {
@@ -5848,21 +5883,19 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	if err := s.sessions.Save(ctx, session); err != nil {
 -		return SessionTokens{}, err
--	}
++		return authsession.Access{}, err
+@@ -1710 +1465 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
-+	return s.buildTokenPairForSession(user, (*AuthSession)(&row), refresh.Encode())
-@@ -1713,2 +1594,8 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
++	return signer.Verify(encoded)
+@@ -1713,2 +1468,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session *AuthSession, userAgent, ipAddress string) (SessionTokens, error) {
 -	refreshSecret, err := randomToken(32)
-+// rotateRefreshSession publishes cookies only for the winner of the database comparison.
-+func (s *Service) rotateRefreshSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
-+	current, err := authsession.ParseRefreshToken(credential)
-+	if err != nil {
-+		return SessionTokens{}, ErrUnauthorized
-+	}
-+	// Sign before rotating so configuration errors cannot consume the browser credential.
-+	tokens, err := s.issueAccessForSession(user, row)
-@@ -1718,8 +1605,5 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++// Sign keeps signing configuration outside persistence while preparing credentials before CAS.
++func (tokens appAccessCredentials) Sign(access authsession.Access) (string, error) {
++	signer, err := tokens.service.accessSigner()
+@@ -1716,11 +1472 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-		return SessionTokens{}, err
+-	}
 -	now := time.Now().UTC()
 -	session.RefreshTokenHash = hashRefreshSecret(refreshSecret)
 -	session.RefreshRotatedAt = &now
@@ -5871,19 +5904,12 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	session.UserAgent = strings.TrimSpace(userAgent)
 -	session.IPAddress = normalizeIPAddress(ipAddress)
 -	if err := s.sessions.Save(ctx, session); err != nil {
-+	next, expires, err := s.browserSessions().Rotate(ctx, current, s.refreshTTL(), gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
-+	if errors.Is(err, gormsession.ErrInactive) {
-+		return SessionTokens{}, ErrUnauthorized
-+	}
-+	if err != nil {
-@@ -1728 +1612,5 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-		return SessionTokens{}, err
++		return "", err
+@@ -1728 +1474 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
-+	row.ExpiresAt = expires
-+	s.sessions.invalidateSession(ctx, row.ID)
-+	tokens.RefreshToken = next.Encode()
-+	tokens.RefreshExpiresAt = expires
-+	return tokens, nil
-@@ -1731,10 +1619,3 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++	return signer.Sign(access)
+@@ -1731,10 +1477,3 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, session *AuthSession, refreshSecret, userAgent, ipAddress string) (SessionTokens, error) {
 -	now := time.Now().UTC()
 -	session.ExpiresAt = now.Add(s.refreshTTL())
@@ -5894,10 +5920,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		return SessionTokens{}, err
 -	}
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
-+// browserSessions selects the optional migrated browser state on the App's authoritative connection.
-+func (s *Service) browserSessions() *gormsession.BrowserStore {
-+	return gormsession.NewBrowser(s.accounts.Open, s.sessionIdleTTL())
-@@ -1743,7 +1624,13 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
++// browserAuthentication composes the reusable boundary with App-owned profile and evaluated configuration.
++func (s *Service) browserAuthentication() *authgorm.BrowserAuthentication[*User] {
++	return authgorm.NewBrowserAuthentication(s.accounts.Open, appBrowserAccounts{s}, appAccessCredentials{s}, authgorm.BrowserPolicy{AccessTTL: s.accessTTL(), SessionTTL: s.refreshTTL(), IdleTTL: s.sessionIdleTTL()})
+@@ -1743,8 +1482,5 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
 -func (s *Service) issueAccessOnlyForSession(ctx context.Context, user *User, session *AuthSession, userAgent, ipAddress string) (SessionTokens, error) {
 -	now := time.Now().UTC()
 -	session.LastSeenAt = &now
@@ -5905,35 +5931,41 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	session.IPAddress = normalizeIPAddress(ipAddress)
 -	s.sessions.TouchLastSeen(ctx, session, now)
 -	if err := s.sessions.PersistLastSeen(ctx, session.ID, now); err != nil {
-+// renewAccessForSession slides browser continuity using a CAS successor only when the prior cookie lifetime is exhausted.
-+func (s *Service) renewAccessForSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
-+	return s.recoverBrowserSession(ctx, user, row, credential, userAgent, ipAddress, true)
-+}
-+
-+// recoverBrowserSession signs before transitions and never emits a predecessor or an unchanged refresh credential.
-+func (s *Service) recoverBrowserSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string, extendServer bool) (SessionTokens, error) {
-+	current, err := authsession.ParseRefreshToken(credential)
-+	if err != nil || current.SessionID() != row.ID {
-+		return SessionTokens{}, ErrUnauthorized
-+	}
-+	tokens, err := s.issueAccessForSession(user, row)
+-		return SessionTokens{}, err
++// browserCookieValue reads transport input without choosing authentication or refresh policy.
++func browserCookieValue(r web.Context, name string) string {
++	cookie, err := r.Cookie(name)
 +	if err != nil {
-@@ -1752 +1639,9 @@ func (s *Service) issueAccessOnlyForSession(ctx context.Context, user *User, ses
++		return ""
+@@ -1752 +1488 @@ func (s *Service) issueAccessOnlyForSession(ctx context.Context, user *User, ses
 -	return s.issueAccessForSession(user, session)
-+	result, err := s.browserSessions().Recover(ctx, user.ID, current, s.refreshTTL(), gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)}, extendServer)
-+	if err != nil {
-+		return SessionTokens{}, sessionAuthenticationError(err)
-+	}
-+	s.sessions.invalidateSession(ctx, row.ID)
-+	if result.Refresh.Encode() != "" {
-+		tokens.RefreshToken, tokens.RefreshExpiresAt = result.Refresh.Encode(), result.BrowserExpiresAt
-+	}
-+	return tokens, nil
-@@ -1763,2 +1658 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
++	return cookie.Value
+@@ -1755,5 +1491,3 @@ func (s *Service) issueAccessOnlyForSession(ctx context.Context, user *User, ses
+-func (s *Service) withSerializedRefreshSession(sessionID string, fn func() (*User, SessionTokens, error)) (*User, SessionTokens, error) {
+-	lock := s.refreshSessionMutex(sessionID)
+-	lock.Lock()
+-	defer lock.Unlock()
+-	return fn()
++// browserClient supplies the App's normalized browser metadata to the reusable session boundary.
++func browserClient(r web.Context) gormsession.Client {
++	return gormsession.Client{UserAgent: strings.TrimSpace(r.Request().UserAgent()), IPAddress: normalizeIPAddress(r.RealIP())}
+@@ -1762,3 +1496,12 @@ func (s *Service) withSerializedRefreshSession(sessionID string, fn func() (*Use
+-func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
 -	sum := sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
 -	return &s.refreshLocks[int(sum[0])%len(s.refreshLocks)]
-+	return &s.refreshLocks[refreshSlot(sessionID)]
-@@ -1767,14 +1661,4 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
++// browserResult retains the original CurrentUser and token facade without repeating session policy.
++func (s *Service) browserResult(ctx context.Context, result authgorm.BrowserResult[*User]) (*User, SessionTokens) {
++	user := result.Account.Profile
++	user.LastSeenAt = result.Account.LastSeenAt
++	s.users.cacheProfileUser(ctx, user)
++	s.sessions.invalidateSession(ctx, result.Principal.SessionID)
++	tokens := SessionTokens{SessionID: result.Principal.SessionID}
++	if result.Tokens != nil {
++		tokens.AccessToken, tokens.RefreshToken = result.Tokens.AccessToken, result.Tokens.RefreshToken
++		tokens.AccessExpiresAt, tokens.RefreshExpiresAt = result.Tokens.AccessExpiresAt, result.Tokens.RefreshExpiresAt
++	}
++	return user, tokens
+@@ -1767,12 +1510,4 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
 -func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAddress string, now time.Time) bool {
 -	if session == nil || session.LastSeenAt == nil {
 -		return false
@@ -5946,33 +5978,54 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	if normalizeIPAddress(session.IPAddress) != normalizeIPAddress(ipAddress) {
 -		return false
--	}
++// sessionAuthenticationError preserves operational failures for retryable HTTP responses.
++func sessionAuthenticationError(err error) error {
++	if errors.Is(err, authgorm.ErrBrowserUnauthorized) || errors.Is(err, gormsession.ErrInactive) || errors.Is(err, authsession.ErrInvalidAccess) {
++		return ErrUnauthorized
+@@ -1780 +1515 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
 -	return true
-+// refreshSlot bounds local contention locks while the database owns predecessor proof.
-+func refreshSlot(sessionID string) int {
-+	sum := sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
-+	return int(sum[0]) % refreshSessionLockStripes
-@@ -1783 +1667,2 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
++	return err
+@@ -1783,8 +1518,4 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
 -func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, session *AuthSession, now time.Time) {
-+// persistRequestLastSeen keeps the authoritative idle deadline ahead of active requests.
-+func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, session *AuthSession, now time.Time) error {
-@@ -1788,2 +1673,8 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
+-	now = now.UTC()
+-	if session != nil {
+-		previousSessionSeenAt := session.LastSeenAt
+-		s.sessions.TouchLastSeen(ctx, session, now)
 -		if s.shouldPersistLastSeen(previousSessionSeenAt, now) {
 -			_ = s.sessions.PersistLastSeen(ctx, session.ID, now)
-+		interval := lastSeenWriteInterval
-+		if idleTTL := s.sessionIdleTTL(); idleTTL > 0 && idleTTL/2 < interval {
-+			interval = idleTTL / 2
-+		}
-+		if previousSessionSeenAt == nil || now.Sub(previousSessionSeenAt.UTC()) >= interval {
-+			if err := s.sessions.PersistLastSeen(ctx, session.ID, now); err != nil {
-+				return err
-+			}
-@@ -1796 +1687 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
+-		}
++func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
++	cookie, err := r.Cookie(RefreshCookieName)
++	if err != nil || strings.TrimSpace(cookie.Value) == "" {
++		return "", ErrUnauthorized
+@@ -1792,6 +1523,3 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
+-	if user != nil {
+-		previousUserSeenAt := user.LastSeenAt
+-		s.users.TouchProfileLastSeen(ctx, user, now)
+-		if s.shouldPersistLastSeen(previousUserSeenAt, now) {
 -			_ = s.users.PersistLastSeen(ctx, user.ID, now)
-+			_ = s.accounts.Views.Touch(ctx, user.ID, now)
-@@ -1798,0 +1690 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
-+	return nil
-@@ -1808,12 +1699,0 @@ func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bo
+-		}
++	refresh, err := authsession.ParseRefreshToken(cookie.Value)
++	if err != nil {
++		return "", ErrUnauthorized
+@@ -1798,0 +1527 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
++	return refresh.SessionID(), nil
+@@ -1801,3 +1530,4 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
+-func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bool {
+-	if lastSeenAt == nil {
+-		return true
++func (s *Service) issueSession(ctx context.Context, user *User, remember bool, userAgent, ipAddress string) (SessionTokens, error) {
++	ttl := s.refreshTTL()
++	if remember {
++		ttl = s.rememberSessionTTL()
+@@ -1805 +1535,5 @@ func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bo
+-	return now.Sub(lastSeenAt.UTC()) >= lastSeenWriteInterval
++	row, refresh, err := s.browserSessions().Create(ctx, user.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
++	if err != nil {
++		return SessionTokens{}, err
++	}
++	return s.buildTokenPairForSession(user, (*AuthSession)(&row), refresh.Encode())
+@@ -1808,10 +1542,3 @@ func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bo
 -func (s *Service) sessionIdleExpired(session *AuthSession, now time.Time) bool {
 -	idleTTL := s.sessionIdleTTL()
 -	if idleTTL <= 0 {
@@ -5983,28 +6036,29 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		reference = session.LastSeenAt.UTC()
 -	}
 -	return !reference.Add(idleTTL).After(now.UTC())
--}
--
-@@ -1872,2 +1752,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
++// browserSessions selects the optional migrated browser state on the App's authoritative connection.
++func (s *Service) browserSessions() *gormsession.BrowserStore {
++ return gormsession.NewBrowser(s.accounts.Open, s.sessionIdleTTL())
+@@ -1872,2 +1599,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -		if claims.UserID != 0 {
 -			event = event.Int64("user_id", claims.UserID)
 +		if claims.AccountID != 0 {
 +			event = event.Int64("user_id", claims.AccountID)
-@@ -1875,2 +1755,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1875,2 +1602,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -		if claims.ExpiresAt != nil {
 -			expiresAt := claims.ExpiresAt.Time.UTC()
 +		if !claims.ExpiresAt.IsZero() {
 +			expiresAt := claims.ExpiresAt.UTC()
-@@ -1917 +1797 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1917 +1644 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshSecret string) (SessionTokens, error) {
 +func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshCredential string) (SessionTokens, error) {
-@@ -1922 +1802 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
+@@ -1922 +1649 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
 -	tokens.RefreshToken = buildRefreshToken(session.ID, refreshSecret)
 +	tokens.RefreshToken = refreshCredential
-@@ -1927 +1807 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1927 +1654 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	jwtSecret, err := s.jwtSecret()
 +	tokens, err := s.accessSigner()
-@@ -1931,12 +1811,2 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1931,12 +1658,2 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	accessExpiresAt := time.Now().UTC().Add(s.accessTTL())
 -	token := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims{
 -		UserID:    user.ID,
@@ -6019,7 +6073,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	accessToken, err := token.SignedString([]byte(jwtSecret))
 +	expires := time.Now().UTC().Add(s.accessTTL())
 +	access, err := tokens.Sign(authsession.Access{AccountID: user.ID, SessionID: session.ID, Username: user.Username, ExpiresAt: expires})
-@@ -1946,6 +1816 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1946,6 +1663 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	return SessionTokens{
 -		AccessToken:      accessToken,
 -		AccessExpiresAt:  accessExpiresAt,
@@ -6027,13 +6081,13 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		SessionID:        session.ID,
 -	}, nil
 +	return SessionTokens{AccessToken: access, AccessExpiresAt: expires, RefreshExpiresAt: session.ExpiresAt.UTC(), SessionID: session.ID}, nil
-@@ -1954,2 +1819,3 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1954,2 +1666,3 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	jwtSecret, err := s.jwtSecret()
 +// accessSigner reads the App key when an operation first needs it.
 +func (s *Service) accessSigner() (*authsession.AccessTokens, error) {
 +	secret, err := s.jwtSecret()
-@@ -1957,11 +1823 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1957,11 +1670 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -		return nil, ErrUnauthorized
 -	}
 -	claims := &accessClaims{}
@@ -6046,10 +6100,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	if err != nil || !token.Valid {
 -		return nil, ErrUnauthorized
 +		return nil, err
-@@ -1969 +1825 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1969 +1672 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	return claims, nil
 +	return authsession.NewAccessTokens([]byte(secret))
-@@ -1972,6 +1828,4 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1972,6 +1675,4 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -func (s *Service) sessionIDFromRequest(r web.Context) string {
 -	if cookie, err := r.Cookie(RefreshCookieName); err == nil && strings.TrimSpace(cookie.Value) != "" {
 -		sessionID, _, err := parseRefreshToken(cookie.Value)
@@ -6060,7 +6114,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	tokens, err := s.accessSigner()
 +	if err != nil {
 +		return nil, ErrUnauthorized
-@@ -1979,4 +1833,3 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1979,4 +1680,3 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -	if cookie, err := r.Cookie(AccessCookieName); err == nil && strings.TrimSpace(cookie.Value) != "" {
 -		if claims, err := s.parseAccessToken(cookie.Value); err == nil {
 -			return claims.SessionID
@@ -6068,10 +6122,10 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +	claims, err := tokens.Verify(raw)
 +	if err != nil {
 +		return nil, ErrUnauthorized
-@@ -1984 +1837 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1984 +1684 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -	return ""
 +	return &claims, nil
-@@ -1987,5 +1840,4 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1987,5 +1687,4 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -func (s *Service) userIDFromRequest(r web.Context) int64 {
 -	if cookie, err := r.Cookie(AccessCookieName); err == nil && strings.TrimSpace(cookie.Value) != "" {
 -		if claims, err := s.parseAccessToken(cookie.Value); err == nil {
@@ -6081,7 +6135,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +func (s *Service) principalForRequest(r web.Context) (authcore.Principal, error) {
 +	if principal, ok := authcore.FromContext(r.Context()); ok {
 +		return principal, nil
-@@ -1993,5 +1845,2 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
+@@ -1993,5 +1692,2 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
 -	if sessionID := s.sessionIDFromRequest(r); sessionID != "" {
 -		session, err := s.sessions.ByID(r.Context(), sessionID)
 -		if err == nil {
@@ -6089,14 +6143,14 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		}
 +	if _, err := s.AuthenticateRequest(r); err != nil {
 +		return authcore.Principal{}, err
-@@ -1999 +1848,2 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
+@@ -1999 +1695,2 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
 -	return 0
 +	principal, _ := authcore.FromContext(r.Context())
 +	return principal, nil
-@@ -2081,0 +1932,2 @@ func (s *Service) loginRateLimitDuration() time.Duration {
+@@ -2081,0 +1779,2 @@ func (s *Service) loginRateLimitDuration() time.Duration {
 +{{- if .Components.OAuth }}
 +// buildCookie gives provider-specific flow cookies the App's transport policy.
-@@ -2083,15 +1935 @@ func (s *Service) buildCookie(r web.Context, name, value string, expiresAt time.
+@@ -2083,15 +1782 @@ func (s *Service) buildCookie(r web.Context, name, value string, expiresAt time.
 -	now := time.Now().UTC()
 -	maxAge := int(expiresAt.Sub(now).Seconds())
 -	if value == "" || !expiresAt.After(now) {
@@ -6113,11 +6167,11 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -		MaxAge:   maxAge,
 -	}
 +	return browserCookies(r).Cookie(name,value,expiresAt)
-@@ -2098,0 +1937 @@ func (s *Service) buildCookie(r web.Context, name, value string, expiresAt time.
+@@ -2098,0 +1784 @@ func (s *Service) buildCookie(r web.Context, name, value string, expiresAt time.
 +{{- end }}
-@@ -2099,0 +1939 @@ func (s *Service) buildCookie(r web.Context, name, value string, expiresAt time.
+@@ -2099,0 +1786 @@ func (s *Service) buildCookie(r web.Context, name, value string, expiresAt time.
 +// resolveCookieSecure selects the App's configured proxy-aware transport policy.
-@@ -2150,18 +1990,6 @@ func parseBoolEnv(key string, fallback bool) bool {
+@@ -2150,18 +1837,6 @@ func parseBoolEnv(key string, fallback bool) bool {
 -func (s *Service) validatePassword(password string) error {
 -	reasons := make([]string, 0, 5)
 -	if minLength := s.passwordMinLength(); minLength > 0 && utf8.RuneCountInString(password) < minLength {
@@ -6142,9 +6196,9 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +		MinLength: s.passwordMinLength(), RequireUpper: s.passwordRequireUpper(),
 +		RequireLower: s.passwordRequireLower(), RequireNumber: s.passwordRequireNumber(),
 +		RequireSymbol: s.passwordRequireSymbol(),
-@@ -2168,0 +1997 @@ func (s *Service) validatePassword(password string) error {
+@@ -2168,0 +1844 @@ func (s *Service) validatePassword(password string) error {
 +}
-@@ -2170,16 +1999,3 @@ func (s *Service) validatePassword(password string) error {
+@@ -2170,16 +1846,3 @@ func (s *Service) validatePassword(password string) error {
 -	if s.passwordRequireUpper() && !hasUpper {
 -		reasons = append(reasons, "include an uppercase letter")
 -	}
@@ -6164,7 +6218,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 +// validatePassword applies the same policy to credential replacements and enrollment.
 +func (s *Service) validatePassword(password string) error {
 +	return s.passwordPolicy().Validate(password)
-@@ -2201,16 +2016,0 @@ func hashOpaqueToken(secret string) string {
+@@ -2201,16 +1863,0 @@ func hashOpaqueToken(secret string) string {
 -func hashRefreshSecret(secret string) string {
 -	return hashOpaqueToken(secret)
 -}
@@ -6181,7 +6235,7 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	return parts[0], parts[1], nil
 -}
 -
-@@ -2241,183 +2040,0 @@ func exposeEmailVerificationToken() bool {
+@@ -2241,183 +1887,0 @@ func exposeEmailVerificationToken() bool {
 -func (s *Service) loginAttemptBlocked(identifier, ipAddress string, now time.Time) (bool, error) {
 -	if identifier == "" {
 -		return false, nil
@@ -6365,13 +6419,13 @@ index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..e6a2a3692339001b682b0b2cdea5c031
 -	}
 -	return strings.Trim(b.String(), "_")
 -}
-@@ -2425,4 +2041,0 @@ func normalizeUsernameCandidate(value string) string {
+@@ -2425,4 +1888,0 @@ func normalizeUsernameCandidate(value string) string {
 -func hasUsableLocalPassword(user *User) bool {
 -	return strings.TrimSpace(user.PasswordHash) != "" && user.PasswordHash != invalidPasswordHash
 -}
 -{{- end }}
 diff --git a/templates/internal/auth/service_integration_test.go.tmpl b/templates/internal/auth/service_integration_test.go.tmpl
-index 087001a3f906200163db5fb2671019c952b5acf6..c5b482c9b8245338e875d368301b581278f411cd 100644
+index 087001a3f906200163db5fb2671019c952b5acf6..7fffa5a8fa605464f7fdcd31a589162f74cd9c1e 100644
 --- a/templates/internal/auth/service_integration_test.go.tmpl
 +++ b/templates/internal/auth/service_integration_test.go.tmpl
 @@ -21,0 +22 @@ import (
@@ -6435,6 +6489,9 @@ index 087001a3f906200163db5fb2671019c952b5acf6..c5b482c9b8245338e875d368301b5812
 -		t.Fatalf("cached session unexpectedly reflected db mutation: got revoked_at %v", reloadedSession.RevokedAt)
 +	if reloadedSession.RevokedAt == nil {
 +		t.Fatal("session repo returned stale revocation state after database mutation")
+@@ -2680 +2708 @@ func TestRequireAuthPersistsLastSeenWhenStaleIntegration(t *testing.T) {
+-	staleSeenAt := time.Now().UTC().Add(-(lastSeenWriteInterval + time.Minute))
++	staleSeenAt := time.Now().UTC().Add(-6 * time.Minute)
 @@ -2790,0 +2819,12 @@ func TestRequireAuthKeepsSessionAliveWhenIdleTTLIsShortIntegration(t *testing.T)
 +	// Continue beyond the initial idle deadline to exercise persisted keepalive.
 +	for request := 0; request < 4; request++ {
@@ -6910,6 +6967,198 @@ index 060a182c401b5dbae6c20e7ec1c67e960b6cd1eb..0a0dc19f1e295e737b02779c25e78104
 +// ByIDProfileFresh loads the current profile and eligibility without credentials from the database.
 @@ -167,0 +174 @@ func (r *UserRepo) ByIDProfileFresh(ctx context.Context, id int64) (*User, error
 +			"active",
+diff --git a/templates/internal/http/inspect_child_event_test.go.tmpl b/templates/internal/http/inspect_child_event_test.go.tmpl
+index 464f0bd9e801f523118c117318a08c38e597a1c5..5d5dc0da4acfd6cc8207dcdb06ba7bfb4537b730 100644
+--- a/templates/internal/http/inspect_child_event_test.go.tmpl
++++ b/templates/internal/http/inspect_child_event_test.go.tmpl
+@@ -4,0 +5,5 @@ import (
++{{- if .Render.AuthModule }}
++ "io"
++ "encoding/json"
++ "github.com/goforj/web/middleware"
++{{- end }}
+@@ -340,0 +346,133 @@ func TestHTTPCommittedClientResponseThenPanic(t *testing.T) {
++
++{{- if .Render.AuthModule }}
++// TestSensitiveAuthHTTPExclusionUsesRegisteredRoutes prevents query or parameter values from disabling ordinary capture.
++func TestSensitiveAuthHTTPExclusionUsesRegisteredRoutes(t *testing.T) {
++ for _,route:=range []string{"/auth","/api/v1/auth/login","/api/v1/auth/oauth/:provider/start","/api/v1/auth/oauth/:provider/callback","/api/v1/auth/identities/:provider/:subject/unlink"}{if !isSensitiveAuthHTTPRoute(route){t.Fatalf("registered auth route not excluded: %s",route)}}
++ for _,route:=range []string{"","/","/api/v1/authors","/api/v1/reports/:auth","/api/v1/:resource/callback","/authentication"}{if isSensitiveAuthHTTPRoute(route){t.Fatalf("ordinary route excluded: %s",route)}}
++}
++
++// TestSensitiveAuthHTTPRequestsCreateNoInspectOrReplayArtifact verifies the actual middleware stack before body reads.
++func TestSensitiveAuthHTTPRequestsCreateNoInspectOrReplayArtifact(t *testing.T) {
++ t.Setenv("LIGHTHOUSE_ENABLED","true")
++ t.Setenv("LIGHTHOUSE_INSPECT_ENABLED","true")
++ t.Setenv("LIGHTHOUSE_INSPECT_SAMPLE_RATE","1.0")
++ t.Setenv("HTTP_ACCESS_LOG_ENABLED","true")
++ t.Setenv("APP_ENV","local")
++ t.Setenv("APP_LOG_FORMAT","json")
++ t.Setenv("APP_LOG_DEDUPE_ENABLED","false")
++ manager:=inspects.NewManager()
++ defer manager.Shutdown(context.Background())
++ exporter:=tracetest.NewInMemoryExporter()
++ manager.TracerProvider().RegisterSpanProcessor(sdktrace.NewSimpleSpanProcessor(exporter))
++ appLogger:=logger.NewAppLogger()
++ entries:=[]logger.LogEntry{}
++ appLogger.AddSink(func(entry logger.LogEntry){entries=append(entries,entry)})
++ const marker="sensitive-auth-proof-fixture-8917"
++ authHandler:=func(r web.Context)error{
++  if inspects.RecorderFromContext(r.Context())!=nil || manager.Capturing(r.Context()){t.Error("authentication request acquired an inspect recorder")}
++  if runtime.SourceFromContext(r.Context())!=runtime.SourceHTTP{t.Error("authentication source identity was lost")}
++  if body,ok:=r.Request().Body.(*authInspectReadProbe);ok && body.reads!=0{t.Error("authentication body was read before its handler")}
++  body,err:=io.ReadAll(r.Request().Body);if err!=nil{return err}
++  if len(body)>0 && !strings.Contains(string(body),marker){t.Error("authentication handler lost its request body")}
++  manager.RecordLog(r.Context(),inspects.LogInspectEvent{Level:"info",Message:marker})
++  r.SetCookie(&http.Cookie{Name:"auth_refresh",Value:marker,HttpOnly:true})
++  r.SetHeader("Cache-Control","no-store")
++  if r.Method()==http.MethodGet{return r.Text(http.StatusBadRequest,marker)}
++  return r.HTML(http.StatusOK,"<form><input type=hidden value='"+marker+"'></form>")
++ }
++ controlHandler:=func(r web.Context)error{
++  if inspects.RecorderFromContext(r.Context())==nil{t.Error("ordinary request lost inspect capture")}
++  return r.Text(http.StatusOK,"ordinary response")
++ }
++ server:=NewServer(appLogger,runtime.NewTimeouts(),[]web.RouteGroup{web.NewRouteGroup("",[]web.Route{
++  web.NewRoute(http.MethodPost,"/api/v1/auth/oauth/:provider/callback",authHandler),
++  web.NewRoute(http.MethodGet,"/api/v1/auth/oauth/:provider/callback",authHandler),
++  web.NewRoute(http.MethodGet,"/api/v1/auth/oauth/:provider/start",authHandler),
++  web.NewRoute(http.MethodPost,"/api/v1/auth/login",authHandler),
++  web.NewRoute(http.MethodPost,"/api/v1/auth/identities/:provider/:subject/unlink",authHandler),
++  web.NewRoute(http.MethodPost,"/api/v1/authors",controlHandler),
++ })},nil,nil,newTestMaintenanceState(t),{{if .ProjectComponents.Storage}}nil,{{end}}manager{{if .ProjectComponents.Metrics}},nil{{end}})
++ handler,err:=server.bootstrap("");if err!=nil{t.Fatal(err)}
++ for _,item:=range []struct{method,path string}{
++  {http.MethodPost,"/api/v1/auth/oauth/apple/callback"},
++  {http.MethodGet,"/api/v1/auth/oauth/apple/callback"},
++  {http.MethodGet,"/api/v1/auth/oauth/apple/start"},
++  {http.MethodPost,"/api/v1/auth/login"},
++  {http.MethodPost,"/api/v1/auth/identities/apple/"+marker+"/unlink"},
++ }{
++  request:=httptest.NewRequest(item.method,item.path+"?code="+marker+"&state="+marker,strings.NewReader("code="+marker+"&state="+marker))
++  request.Header.Set("Content-Type","application/x-www-form-urlencoded")
++  request.Header.Set("Cookie","auth_access="+marker+"; auth_refresh="+marker+"; auth_oauth_binding="+marker)
++  request.Body=&authInspectReadProbe{ReadCloser:request.Body}
++  response:=httptest.NewRecorder();handler.ServeHTTP(response,request)
++  if response.Code!=http.StatusOK && response.Code!=http.StatusBadRequest{t.Fatalf("authentication response status=%d",response.Code)}
++ }
++ summaries,err:=manager.Recent(context.Background(),inspects.RecentQuery{})
++ if err!=nil || len(summaries)!=0 || len(exporter.GetSpans())!=0{t.Fatal("authentication request left an inspect or trace artifact")}
++ encoded,err:=json.Marshal(entries);if err!=nil || strings.Contains(string(encoded),marker){t.Fatal("authentication credentials reached access or error logs")}
++ // A query mentioning auth is ordinary application data, not an exclusion signal.
++ control:=httptest.NewRequest(http.MethodPost,"/api/v1/authors?next=/auth/login",strings.NewReader("ordinary=replayable"))
++ control.Header.Set("Content-Type","application/x-www-form-urlencoded")
++ control.Header.Set("X-Demo","ordinary header")
++ response:=httptest.NewRecorder();handler.ServeHTTP(response,control)
++ if response.Code!=http.StatusOK{t.Fatal("ordinary response changed")}
++ summaries,err=manager.Recent(context.Background(),inspects.RecentQuery{})
++ if err!=nil || len(summaries)!=1 || len(exporter.GetSpans())!=1{t.Fatal("ordinary request did not retain normal capture")}
++ record,ok,err:=manager.ByID(context.Background(),summaries[0].TraceID)
++ if err!=nil || !ok{t.Fatal("ordinary inspect unavailable")}
++ found:=false
++ for _,event:=range record.Events{
++  if event.HTTP==nil{continue}
++  found=true
++  if event.HTTP.RequestBodyRaw!="ordinary=replayable" || event.HTTP.URI!="/api/v1/authors?next=/auth/login" || event.HTTP.ResponseBody!="ordinary response"{t.Fatal("ordinary replay or request/response capture changed")}
++ }
++ if !found{t.Fatal("ordinary exchange was omitted")}
++}
++
++// authInspectReadProbe detects capture before the authentication handler without recording the body contents.
++type authInspectReadProbe struct{io.ReadCloser;reads int}
++
++// Read counts consumption so the regression proves exclusion happens before buffering credentials.
++func (body *authInspectReadProbe)Read(target []byte)(int,error){body.reads++;return body.ReadCloser.Read(target)}
++
++// TestSensitiveAuthRecordingSinksRejectInheritedCapture prevents future internal callers from reintroducing replay artifacts.
++func TestSensitiveAuthRecordingSinksRejectInheritedCapture(t *testing.T){
++ t.Setenv("LIGHTHOUSE_INSPECT_ENABLED","true")
++ t.Setenv("LIGHTHOUSE_INSPECT_SAMPLE_RATE","1.0")
++ manager:=inspects.NewManager();defer manager.Shutdown(context.Background())
++ ctx:=manager.BeginHTTP(context.Background(),"ordinary parent")
++ server:=&Server{inspectManager:manager}
++ request:=httptest.NewRequest(http.MethodPost,"/api/v1/auth/oauth/apple/callback?code=private",nil)
++ response:=httptest.NewRecorder()
++ webContext:=webtest.NewContext(request,response,"/api/v1/auth/oauth/:provider/callback",nil)
++ web.BindContext(webContext,ctx)
++ writer:=newInspectCaptureResponseWriter(response)
++ defer releaseInspectCaptureResponseWriter(writer)
++ server.recordHTTPExchange(ctx,webContext,request,writer,[]byte("private request"),[]byte("private response"))
++ server.recordHTTPErrorResponse(webContext,http.StatusBadRequest,[]byte("private response"))
++ manager.Finish(ctx,"ok",nil)
++ summaries,err:=manager.Recent(context.Background(),inspects.RecentQuery{})
++ if err!=nil || len(summaries)!=1{t.Fatal("ordinary parent inspect changed")}
++ record,ok,err:=manager.ByID(context.Background(),summaries[0].TraceID)
++ if err!=nil || !ok{t.Fatal("ordinary parent inspect missing")}
++ for _,event:=range record.Events{if event.HTTP!=nil{t.Fatal("sensitive callback attached replay data to inherited capture")}}
++}
++// TestSensitiveAuthAccessLogsRetainOnlyRegisteredRoute omits browser URI, cookies and private handler errors.
++func TestSensitiveAuthAccessLogsRetainOnlyRegisteredRoute(t *testing.T) {
++ t.Setenv("APP_LOG_FORMAT","json")
++ t.Setenv("APP_LOG_DEDUPE_ENABLED","false")
++ appLogger:=logger.NewAppLogger()
++ entries:=[]logger.LogEntry{}
++ appLogger.AddSink(func(entry logger.LogEntry){entries=append(entries,entry)})
++ server:=&Server{logger:appLogger,httpAccessLogs:true}
++ const marker="private-auth-access-fixture-7731"
++ request:=httptest.NewRequest(http.MethodGet,"/api/v1/auth/oauth/apple/callback?code="+marker,nil)
++ request.Header.Set("Cookie","auth_refresh="+marker)
++ registered:="/api/v1/auth/oauth/:provider/callback"
++ ctx:=webtest.NewContext(request,httptest.NewRecorder(),registered,nil)
++ if err:=server.Log(ctx,middleware.RequestLoggerValues{URI:request.URL.RequestURI(),Method:http.MethodGet,Status:http.StatusBadRequest,Error:errors.New(marker)});err!=nil{t.Fatal(err)}
++ encoded,err:=json.Marshal(entries)
++ if err!=nil || len(entries)!=1 || strings.Contains(string(encoded),marker) || !strings.Contains(string(encoded),registered){t.Fatal("authentication access log retained request data or lost route visibility")}
++}
++
++{{- end }}
+diff --git a/templates/internal/http/server.go.tmpl b/templates/internal/http/server.go.tmpl
+index b22e37e91665cc463575b504607f9efeae1141f3..f5002a4489bb3319b37ca0cbdc1b6b28da3bcf85 100644
+--- a/templates/internal/http/server.go.tmpl
++++ b/templates/internal/http/server.go.tmpl
+@@ -272,0 +273,7 @@ func (s *Server) Log(r web.Context, v middleware.RequestLoggerValues) error {
++{{- if .Render.AuthModule }}
++	if isSensitiveAuthHTTPRoute(r.Path()) {
++		// Authentication diagnostics retain route/status visibility without credentials from URLs or errors.
++		s.logger.HTTPAccessContext(r.Request().Context(), r.Path(), v.Status, v.Method, v.Latency, nil, r.RealIP())
++		return nil
++	}
++{{- end }}
+@@ -320,0 +328,3 @@ func (s *Server) logHTTPErrorResponses() web.Middleware {
++{{- if .Render.AuthModule }}
++			if isSensitiveAuthHTTPRoute(r.Path()) { return next(r) }
++{{- end }}
+@@ -338,0 +349,3 @@ func (s *Server) recordHTTPErrorResponse(r web.Context, status int, body []byte)
++{{- if .Render.AuthModule }}
++	if isSensitiveAuthHTTPRoute(r.Path()) { return }
++{{- end }}
+@@ -523,0 +537,11 @@ func (s *Server) mountRuntimeMiddleware(router web.Router) error {
++{{- if .Render.AuthModule }}
++// isSensitiveAuthHTTPRoute identifies the registered authentication namespace without consulting request data.
++// Exclusion covers state URLs, proof cookies, credentials, continuation HTML and replay artifacts together.
++func isSensitiveAuthHTTPRoute(route string) bool {
++	for _, segment := range strings.Split(route, "/") {
++		if segment == "auth" { return true }
++	}
++	return false
++}
++{{- end }}
++
+@@ -526,0 +551,3 @@ func (s *Server) captureHTTPExchange() web.Middleware {
++{{- if .Render.AuthModule }}
++			if isSensitiveAuthHTTPRoute(r.Path()) { return next(r) }
++{{- end }}
+@@ -671,0 +699,3 @@ func (s *Server) inspectContextMiddleware() web.Middleware {
++{{- if .Render.AuthModule }}
++		sourceOnly := s.sourceContextMiddleware(runtime.SourceHTTP)(next)
++{{- end }}
+@@ -672,0 +703,3 @@ func (s *Server) inspectContextMiddleware() web.Middleware {
++{{- if .Render.AuthModule }}
++			if isSensitiveAuthHTTPRoute(r.Path()) { return sourceOnly(r) }
++{{- end }}
+@@ -762,0 +796,3 @@ func (s *Server) recordHTTPExchange(ctx context.Context, r web.Context, req *htt
++{{- if .Render.AuthModule }}
++	if isSensitiveAuthHTTPRoute(r.Path()) { return }
++{{- end }}
 diff --git a/templates/internal/users/auth.go.tmpl b/templates/internal/users/auth.go.tmpl
 new file mode 100644
 index 0000000000000000000000000000000000000000..0599e896cd08aa8f43d8a5a584aa95b8adf912be
