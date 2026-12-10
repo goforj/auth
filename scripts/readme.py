@@ -4,9 +4,13 @@ from pathlib import Path
 from textwrap import dedent
 
 root = Path(__file__).resolve().parents[1]
-source = (root / "examples/browser-session/main.go").read_text()
 page = (root / "docs/README.md.tmpl").read_text()
-for section, end in (("open", "rotate"), ("rotate", "end")):
+for example, section, end in (
+    ("browser-session", "open", "rotate"),
+    ("browser-session", "rotate", "end"),
+    ("invited-member", "enroll", "end"),
+):
+    source = (root / "examples" / example / "main.go").read_text()
     start_marker = "// example:" + section + "\n"
     end_marker = "// example:" + end + "\n"
     if source.count(start_marker) != 1 or source.count(end_marker) != 1:

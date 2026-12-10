@@ -58,11 +58,30 @@ fmt.Println("Session revoked:", errors.Is(err, gormsession.ErrInactive))
 
 `Rotate` updates the stored digest only if the presented credential is still current and the session is active. Send the next cookie after the write succeeds. `Renew` extends an active session without rotating its secret. A failed conditional write returns `gormsession.ErrInactive`. An unavailable database returns an operational error. Revocation takes effect on the next authentication read across App instances sharing that database.
 
+## Enroll a member with a custom schema
+
+An invitation can determine a required organization ID. Pass a creation function that claims the invitation and inserts the member using the transaction supplied by `CreateLocal`. The Project owns both tables. A failed insert rolls back the invitation claim.
+
+```go
+id, err := enrollment.CreateLocal(ctx, credentials, func(ctx context.Context, tx *gorm.DB, account auth.NewAccount) (int64, error) {
+	organizationID, err := claimInvitation(ctx, tx, proof, account.Email)
+	if err != nil {
+		return 0, err
+	}
+	row := member{Email: account.Email, PasswordHash: account.PasswordHash, OrganizationID: organizationID}
+	err = tx.Create(&row).Error
+	return row.ID, err
+})
+```
+
+The stock `users` table uses `authgorm.CreateAccount` as the creation function. Run the custom example with `go run ./examples/invited-member`. [Complete invitation example](examples/invited-member/main.go)
+
 ## API index
 
 | Category | Functions |
 | --- | --- |
 | Open and use a session | [New, Create, Sign, Authenticate, Active](#create-and-authenticate) |
+| Enroll a local account | [NewEnrollment, CreateLocal, CreateAccount](#enroll-a-member-with-a-custom-schema) |
 | Manage an existing session | [Rotate, Renew, Revoke](#rotate-and-revoke) |
 | Read existing browser credentials | [NewAccessTokens, Verify, ParseRefreshToken, Matches](#credential-formats) |
 
@@ -74,6 +93,6 @@ The `session` package supports GoForj's existing HS256 access tokens and opaque 
 
 ## Compatibility and development
 
-This private module targets Go 1.21 or later. The SQLite integration uses a real database with separate connection pools. The generated-App browser check uses the existing schema and requires no session migration. Account lookup, password and verification flows, OAuth, and framework adoption remain under development. [Generated-App upgrade test](integration/README.md)
+This private module targets Go 1.21 or later. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The generated-App browser check uses the existing schema and requires no session migration. Account lookup, password and verification flows, OAuth, and framework adoption remain under development. [Generated-App upgrade test](integration/README.md)
 
 Run `make test`, `make test-integration`, and `make vet`. Regenerate this README with `make generate` after changing the example or its documentation template.
