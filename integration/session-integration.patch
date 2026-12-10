@@ -647,7 +647,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +
 diff --git a/internal/forj/project_renderer_auth_module.go b/internal/forj/project_renderer_auth_module.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd9b2d103ce08dd800c3f562213bcbb296972a8b
+index 0000000000000000000000000000000000000000..a08ec066a0e5ece0c46498b3fd8821a83c4ca2e0
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_module.go
 @@ -0,0 +1,313 @@
@@ -670,7 +670,7 @@ index 0000000000000000000000000000000000000000..fd9b2d103ce08dd800c3f562213bcbb2
 +const privateAuthModule = "github.com/goforj/auth"
 +
 +// privateAuthModuleVersion pins the private integration without requiring an unreleased module lookup.
-+const privateAuthModuleVersion = "v0.0.0-20261210201255-79df5dd74433"
++const privateAuthModuleVersion = "v0.0.0-20261210205415-35abcb7d3e25"
 +
 +// authModuleBaselineFile preserves the last adopted output so future private revisions can upgrade unchanged files.
 +const authModuleBaselineFile = ".goforj.auth_module.json"
@@ -2315,13 +2315,14 @@ index 23e55bc907749f37002437d01d88251f0baef974..2dbc2c26f6126b32cf90df9c0f2f4737
 @@ -66,0 +72 @@ func (r *ScheduleRegistry) Register(s *schedules.Scheduler) error {
 +{{- end }}
 diff --git a/templates/internal/auth/README.md.tmpl b/templates/internal/auth/README.md.tmpl
-index b06902ba409c59eca1d767be4907ebd33b4b9861..bd93210f0e8514059bef828ab15de2f3cfd6c89b 100644
+index b06902ba409c59eca1d767be4907ebd33b4b9861..27b391bdfd1546c0d598d632933a1728e9ca1513 100644
 --- a/templates/internal/auth/README.md.tmpl
 +++ b/templates/internal/auth/README.md.tmpl
-@@ -179,0 +180,5 @@ variables for providers the application will enable:
+@@ -179,0 +180,6 @@ variables for providers the application will enable:
 +{{- if .Render.AuthModule }}
 +| GitLab.com | `AUTH_OAUTH_GITLAB_CLIENT_ID`, `AUTH_OAUTH_GITLAB_CLIENT_SECRET` |
 +| Discord | `AUTH_OAUTH_DISCORD_CLIENT_ID`, `AUTH_OAUTH_DISCORD_CLIENT_SECRET` |
++| Facebook | `AUTH_OAUTH_FACEBOOK_CLIENT_ID`, `AUTH_OAUTH_FACEBOOK_CLIENT_SECRET` |
 +| LinkedIn | `AUTH_OAUTH_LINKEDIN_CLIENT_ID`, `AUTH_OAUTH_LINKEDIN_CLIENT_SECRET` |
 +{{- end }}
 diff --git a/templates/internal/auth/bindings.go.tmpl b/templates/internal/auth/bindings.go.tmpl
@@ -3410,12 +3411,14 @@ index 0000000000000000000000000000000000000000..e88ceeb55ff4925eaf2f8b822e94c4a9
 +
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_integration_test.go.tmpl b/templates/internal/auth/oauth_integration_test.go.tmpl
-index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a8c9ba378 100644
+index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..03da9380cfdff85c75fa2cbb76f3fe0784504b8a 100644
 --- a/templates/internal/auth/oauth_integration_test.go.tmpl
 +++ b/templates/internal/auth/oauth_integration_test.go.tmpl
-@@ -18,0 +19,10 @@ import (
+@@ -18,0 +19,12 @@ import (
 +{{- if .Render.AuthModule }}
 + "net/http/cookiejar"
++ "io"
++ "github.com/goforj/auth/oauth"
 + "os"
 + "os/exec"
 + "sync"
@@ -3424,16 +3427,16 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 + "fmt"
 + "github.com/goforj/web/adapter/echoweb"
 +{{- end }}
-@@ -57 +67 @@ func TestBeginOAuthLoginIntegration(t *testing.T) {
+@@ -57 +69 @@ func TestBeginOAuthLoginIntegration(t *testing.T) {
 -	h.service.providers = &OAuthProviders{providers: map[string]OAuthProvider{
 +	h.service.providers = &OAuthProviders{ {{if .Render.AuthModule}}Policy: OAuthProviderPolicy{Enabled: true, Cleanup: true}, {{end}}providers: map[string]OAuthProvider{
-@@ -83 +93 @@ func TestCompleteOAuthCallbackLoginIntegration(t *testing.T) {
+@@ -83 +95 @@ func TestCompleteOAuthCallbackLoginIntegration(t *testing.T) {
 -	h.service.providers = &OAuthProviders{providers: map[string]OAuthProvider{
 +	h.service.providers = &OAuthProviders{ {{if .Render.AuthModule}}Policy: OAuthProviderPolicy{Enabled: true, Cleanup: true}, {{end}}providers: map[string]OAuthProvider{
-@@ -92 +102 @@ func TestCompleteOAuthCallbackLoginIntegration(t *testing.T) {
+@@ -92 +104 @@ func TestCompleteOAuthCallbackLoginIntegration(t *testing.T) {
 -	ctx, _ := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/start?next=/dashboard", nil, nil, map[string]string{"provider": "fake"})
 +	ctx, startRec := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/start?next=/dashboard", nil, nil, map[string]string{"provider": "fake"})
-@@ -98 +108,7 @@ func TestCompleteOAuthCallbackLoginIntegration(t *testing.T) {
+@@ -98 +110,7 @@ func TestCompleteOAuthCallbackLoginIntegration(t *testing.T) {
 -	callbackCtx, _ := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/callback", nil, nil, map[string]string{"provider": "fake"})
 +	callbackCookies:=[]*http.Cookie(nil)
 +{{- if .Render.AuthModule }}
@@ -3442,13 +3445,13 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 + _=startRec
 +{{- end }}
 +	callbackCtx, _ := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/callback", nil, callbackCookies, map[string]string{"provider": "fake"})
-@@ -126 +142 @@ func TestCompleteOAuthCallbackLinkIntegration(t *testing.T) {
+@@ -126 +144 @@ func TestCompleteOAuthCallbackLinkIntegration(t *testing.T) {
 -	h.service.providers = &OAuthProviders{providers: map[string]OAuthProvider{
 +	h.service.providers = &OAuthProviders{ {{if .Render.AuthModule}}Policy: OAuthProviderPolicy{Enabled: true, Cleanup: true}, {{end}}providers: map[string]OAuthProvider{
-@@ -139 +155 @@ func TestCompleteOAuthCallbackLinkIntegration(t *testing.T) {
+@@ -139 +157 @@ func TestCompleteOAuthCallbackLinkIntegration(t *testing.T) {
 -	startCtx, _ := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/link/start?next=/linked", nil, []*http.Cookie{
 +	startCtx, startRec := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/link/start?next=/linked", nil, []*http.Cookie{
-@@ -149 +165,7 @@ func TestCompleteOAuthCallbackLinkIntegration(t *testing.T) {
+@@ -149 +167,7 @@ func TestCompleteOAuthCallbackLinkIntegration(t *testing.T) {
 -	callbackCtx, _ := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/callback", nil, nil, map[string]string{"provider": "fake"})
 +	callbackCookies:=[]*http.Cookie(nil)
 +{{- if .Render.AuthModule }}
@@ -3457,10 +3460,10 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 + _=startRec
 +{{- end }}
 +	callbackCtx, _ := h.newContext(http.MethodGet, "https://app.example/api/v1/auth/oauth/fake/callback", nil, callbackCookies, map[string]string{"provider": "fake"})
-@@ -281 +303 @@ func TestMicrosoftProviderResolveIdentityIntegration(t *testing.T) {
+@@ -281 +305 @@ func TestMicrosoftProviderResolveIdentityIntegration(t *testing.T) {
 -	if identity.Subject != "microsoft-sub" || identity.Email != "person@example.com" || !identity.EmailVerified {
 +	if identity.Subject != "microsoft-sub" || identity.Email != "person@example.com" || {{if .Render.AuthModule}}identity.EmailVerified{{else}}!identity.EmailVerified{{end}} {
-@@ -398,0 +421,424 @@ func firstQueryValue(t *testing.T, rawURL, key string) string {
+@@ -398,0 +423,537 @@ func firstQueryValue(t *testing.T, rawURL, key string) string {
 +
 +{{- if .Render.AuthModule }}
 +// TestOAuthModuleDiagnosticsIntegration keeps compatibility wrappers opaque without changing explicit flow encoding.
@@ -3550,6 +3553,7 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 +		{"gitlab", map[string]any{"sub": "42", "preferred_username": "member"}},
 +		{"discord", map[string]any{"id": "80351110224678912", "username": "member"}},
 +		{"linkedin", map[string]any{"sub": "pairwise-member", "name": "Member"}},
++        {"facebook", map[string]any{"id": "123456789", "name": "Member", "email": "member@example.test", "verified": true}},
 +	} {
 +		t.Run(tc.name, func(t *testing.T) {
 +			stub := newOAuthStubServer(t, oauthStubConfig{
@@ -3573,6 +3577,9 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 +				if err != nil || target.Query().Get("redirect_uri") != server.URL+route+"/callback" {
 +					t.Fatal("incorrect provider callback")
 +				}
++				if tc.name == "facebook" && (target.Query().Get("code_challenge") != "" || target.Query().Get("nonce") != "") {
++					t.Fatal("Facebook advertised unsupported PKCE or nonce")
++				}
 +				oauthHTTPCallback(t, client, server.URL, tc.name, target.Query().Get("state"), http.StatusSeeOther)
 +			}
 +			oauthHTTPLocalLogin(t, client, server.URL, "local")
@@ -3590,6 +3597,115 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 +				t.Fatal("provider sign-in did not restore the linked account")
 +			}
 +		})
++	}
++}
++
++// TestOAuthModuleProviderRegistrationIntegration rejects ambiguous startup configuration without replacing stock entries.
++func TestOAuthModuleProviderRegistrationIntegration(t *testing.T) {
++	registry := NewOAuthProviders()
++	original, _ := registry.ByName("github")
++	if err := registry.Register(fakeOAuthProvider{name: " GITHUB "}); err == nil {
++		t.Fatal("duplicate provider accepted")
++	}
++	if err := registry.Register(fakeOAuthProvider{name: " "}); err == nil {
++		t.Fatal("empty provider accepted")
++	}
++	if current, _ := registry.ByName("github"); current != original {
++		t.Fatal("duplicate replaced stock provider")
++	}
++	if err := registry.Register(fakeOAuthProvider{name: " Corporate "}); err != nil {
++		t.Fatal(err)
++	}
++	if _, ok := registry.ByName("CORPORATE"); !ok {
++		t.Fatal("provider name was not canonicalized")
++	}
++	if binding := oauth.StateBinding(oauthProviderBridge{provider: fakeOAuthProvider{name: "custom"}}); binding != "" {
++		t.Fatal("unbound Project provider acquired a binding")
++	}
++}
++
++// oauthFixtureTransport keeps issuer discovery, token exchange and keys on an offline transport.
++type oauthFixtureTransport func(*http.Request) (*http.Response, error)
++
++// RoundTrip implements the HTTP transport used by the App-owned OIDC factory.
++func (transport oauthFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
++	return transport(request)
++}
++
++// TestOAuthModuleOIDCProviderHTTPIntegration binds pending callbacks through both generated provider wrappers.
++func TestOAuthModuleOIDCProviderHTTPIntegration(t *testing.T) {
++	key, err := rsa.GenerateKey(rand.Reader, 2048)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var nonce string
++	var exchanges int
++	transport := oauthFixtureTransport(func(request *http.Request) (*http.Response, error) {
++		issuer := "https://" + request.URL.Host
++		var payload any
++		switch request.URL.Path {
++		case "/.well-known/openid-configuration":
++			payload = map[string]any{"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token", "jwks_uri": issuer + "/keys"}
++		case "/token":
++			exchanges++
++			if err := request.ParseForm(); err != nil || request.Form.Get("code_verifier") == "" {
++				t.Error("OIDC exchange lost PKCE")
++			}
++			token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"iss": issuer, "sub": "corporate-member", "aud": "fixture-client", "iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix(), "nonce": nonce, "email": "corporate@example.test", "email_verified": true})
++			token.Header["kid"] = "fixture"
++			signed, err := token.SignedString(key)
++			if err != nil {
++				return nil, err
++			}
++			payload = map[string]any{"access_token": "offline-token", "token_type": "Bearer", "id_token": signed}
++		case "/keys":
++			payload = map[string]any{"keys": []any{map[string]any{"kty": "RSA", "kid": "fixture", "alg": "RS256", "use": "sig", "n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": "AQAB"}}}
++		default:
++			return nil, fmt.Errorf("unexpected offline OIDC endpoint")
++		}
++		body, err := json.Marshal(payload)
++		if err != nil {
++			return nil, err
++		}
++		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body))), Request: request}, nil
++	})
++	configured := func(issuer string) OAuthProvider {
++		t.Helper()
++		client, err := oauth.NewOIDC(context.Background(), oauth.OIDCConfig{Name: "corporate", Issuer: issuer, ClientID: "fixture-client", ClientSecret: "fixture-secret", HTTPClient: &http.Client{Transport: transport}})
++		if err != nil {
++			t.Fatal(err)
++		}
++		return NewOAuthProvider(client)
++	}
++	h := newAuthIntegrationHarness(t)
++	provider := configured("https://issuer.example")
++	if err := h.service.providers.Register(provider); err != nil {
++		t.Fatal(err)
++	}
++	if _, ok := h.service.providers.ByName("github"); !ok {
++		t.Fatal("OIDC registration discarded stock providers")
++	}
++	server, client := newOAuthHTTPFixture(t, h, false)
++	started := oauthHTTPGet(t, client, server.URL+"/api/v1/auth/oauth/corporate/start", http.StatusFound)
++	target, err := started.Location()
++	if err != nil {
++		t.Fatal(err)
++	}
++	nonce = target.Query().Get("nonce")
++	state := target.Query().Get("state")
++	if nonce == "" || target.Query().Get("code_challenge") == "" {
++		t.Fatal("OIDC authorization lost nonce or PKCE")
++	}
++	h.service.providers.providers["corporate"] = configured("https://other-issuer.example")
++	oauthHTTPCallback(t, client, server.URL, "corporate", state, http.StatusUnauthorized)
++	if exchanges != 0 {
++		t.Fatal("changed issuer received the authorization code")
++	}
++	h.service.providers.providers["corporate"] = provider
++	oauthHTTPCallback(t, client, server.URL, "corporate", state, http.StatusSeeOther)
++	oauthHTTPGet(t, client, server.URL+"/api/v1/auth/me", http.StatusOK)
++	if exchanges != 1 {
++		t.Fatal("OIDC callback did not exchange exactly once")
 +	}
 +}
 +
@@ -3886,10 +4002,10 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a
 +}
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_provider.go.tmpl b/templates/internal/auth/oauth_provider.go.tmpl
-index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587d7cbefb3 100644
+index 2dec4be17414ffdfc26543533f582f888edd9979..56bc3a40f373dc5b158a706f8d74b5ebd1452652 100644
 --- a/templates/internal/auth/oauth_provider.go.tmpl
 +++ b/templates/internal/auth/oauth_provider.go.tmpl
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,274 @@
 +{{- if .Render.AuthModule }}
 +package auth
 +
@@ -3948,11 +4064,25 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587
 +		oauthProviderClient{client: oauth.NewGitLab(profileProviderConfig("GITLAB"))},
 +		oauthProviderClient{client: oauth.NewDiscord(profileProviderConfig("DISCORD"))},
 +		oauthProviderClient{client: oauth.NewLinkedIn(profileProviderConfig("LINKEDIN"))},
++		newFacebookProvider(),
 +	)
 +	if err != nil {
 +		panic(err)
 +	}
 +	return providers
++}
++
++// newFacebookProvider keeps Facebook credentials and trusted endpoint overrides in App configuration.
++func newFacebookProvider() OAuthProvider {
++	cfg := profileProviderConfig("FACEBOOK")
++	return NewOAuthProvider(oauth.NewFacebook(oauth.FacebookConfig{
++		ClientConfig: cfg.ClientConfig, ClientSecret: cfg.ClientSecret, UserInfoURL: cfg.UserInfoURL,
++	}))
++}
++
++// NewOAuthProvider adapts a library provider for an App-owned registry without losing its state binding.
++func NewOAuthProvider(provider oauth.Provider) OAuthProvider {
++	return oauthProviderClient{client: provider}
 +}
 +
 +// profileProviderConfig reads credentials and endpoints from trusted App configuration.
@@ -3974,16 +4104,25 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587
 +func NewOAuthProvidersWith(providers ...OAuthProvider) (*OAuthProviders, error) {
 +	registry := &OAuthProviders{Policy: OAuthProviderPolicy{Enabled: true, Cleanup: true, AppID: "app"}, providers: map[string]OAuthProvider{}}
 +	for _, provider := range providers {
-+		name := strings.ToLower(strings.TrimSpace(provider.Name()))
-+		if name == "" {
-+			return nil, fmt.Errorf("oauth provider name is required")
++		if err := registry.Register(provider); err != nil {
++			return nil, err
 +		}
-+		if _, exists := registry.providers[name]; exists {
-+			return nil, fmt.Errorf("duplicate oauth provider %q", name)
-+		}
-+		registry.providers[name] = provider
 +	}
 +	return registry, nil
++}
++
++// Register adds an App-owned provider at startup while preserving stock providers and policy.
++// Names are canonicalized and duplicate names are rejected before changing the registry.
++func (providers *OAuthProviders) Register(provider OAuthProvider) error {
++	name := strings.ToLower(strings.TrimSpace(provider.Name()))
++	if name == "" {
++		return fmt.Errorf("oauth provider name is required")
++	}
++	if _, exists := providers.providers[name]; exists {
++		return fmt.Errorf("duplicate oauth provider %q", name)
++	}
++	providers.providers[name] = provider
++	return nil
 +}
 +
 +// ByName resolves only providers enabled for this App.
@@ -4009,12 +4148,15 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587
 +
 +// oauthProviderClient converts the compatibility state record to the library's transport-neutral proof.
 +type oauthProviderClient struct {
-+	client             *oauth.Client
++	client             oauth.Provider
 +	configurationError error
 +}
 +
 +// Name retains the provider's existing persisted identifier.
 +func (provider oauthProviderClient) Name() string { return provider.client.Name() }
++
++// StateBinding preserves the library provider's trusted issuer and client binding through the generated adapter.
++func (provider oauthProviderClient) StateBinding() string { return oauth.StateBinding(provider.client) }
 +
 +// Enabled leaves missing provider credentials disabled without attempting a network request.
 +func (provider oauthProviderClient) Enabled() bool {
@@ -4054,6 +4196,14 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587
 +
 +// Enabled preserves the Project's explicit provider admission policy.
 +func (bridge oauthProviderBridge) Enabled() bool { return bridge.provider.Enabled() }
++
++// StateBinding preserves an optional Project provider binding through the module bridge.
++func (bridge oauthProviderBridge) StateBinding() string {
++	if provider, ok := bridge.provider.(interface{ StateBinding() string }); ok {
++		return provider.StateBinding()
++	}
++	return ""
++}
 +
 +// AuthCodeURL converts state without exposing the browser-binding secret to the provider.
 +func (bridge oauthProviderBridge) AuthCodeURL(state *oauth.State, redirectURI string) (string, error) {
@@ -4130,7 +4280,7 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587
 +}
 +
 +{{- else }}
-@@ -46,0 +287,10 @@ type OAuthProvider interface {
+@@ -46,0 +321,10 @@ type OAuthProvider interface {
 +{{- if .Render.AuthModule }}
 +// OAuthProviderPolicy records the App's enabled authentication paths and schema cleanup responsibility.
 +type OAuthProviderPolicy struct {
@@ -4141,23 +4291,23 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587
 +}
 +{{- end }}
 +
-@@ -48,0 +299,4 @@ type OAuthProviders struct {
+@@ -48,0 +333,4 @@ type OAuthProviders struct {
 + {{- if .Render.AuthModule }}
 + // Policy keeps provider participation independent of other Apps compiled into the Project.
 + Policy OAuthProviderPolicy
 + {{- end }}
-@@ -63 +317 @@ func NewOAuthProviders() *OAuthProviders {
+@@ -63 +351 @@ func NewOAuthProviders() *OAuthProviders {
 -	return &OAuthProviders{providers: providers}
 +	return &OAuthProviders{providers: providers{{if .Render.AuthModule}}, Policy: OAuthProviderPolicy{Enabled: true, Cleanup: true}{{end}}}
-@@ -67,0 +322,3 @@ func (p *OAuthProviders) ByName(name string) (OAuthProvider, bool) {
+@@ -67,0 +356,3 @@ func (p *OAuthProviders) ByName(name string) (OAuthProvider, bool) {
 + {{- if .Render.AuthModule }}
 + if !p.Policy.Enabled { return nil, false }
 + {{- end }}
-@@ -73,0 +331,3 @@ func (p *OAuthProviders) Names() []string {
+@@ -73,0 +365,3 @@ func (p *OAuthProviders) Names() []string {
 + {{- if .Render.AuthModule }}
 + if !p.Policy.Enabled { return nil }
 + {{- end }}
-@@ -285,0 +546,2 @@ func rsaPublicKeyFromJWK(nRaw, eRaw string) (*rsa.PublicKey, error) {
+@@ -285,0 +580,2 @@ func rsaPublicKeyFromJWK(nRaw, eRaw string) (*rsa.PublicKey, error) {
 +
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_provider_apple.go.tmpl b/templates/internal/auth/oauth_provider_apple.go.tmpl

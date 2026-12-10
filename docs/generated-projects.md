@@ -37,9 +37,42 @@ Apps that share an auth database designate one schema owner with `auth_schema_ow
 
 ## Enable an OAuth provider
 
-With the OAuth component enabled, the private renderer registers GitHub, Google, Microsoft, Apple, GitLab.com, Discord, and LinkedIn. Configure the providers your App offers. For Discord, set `AUTH_OAUTH_DISCORD_CLIENT_ID` and `AUTH_OAUTH_DISCORD_CLIENT_SECRET` and register the callback `<APP_URL>/api/v1/auth/oauth/discord/callback` in the Discord developer portal. Direct the sign-in button to `/api/v1/auth/oauth/discord/start`.
+With the OAuth component enabled, the private renderer registers GitHub, Google, Microsoft, Apple, GitLab.com, Discord, LinkedIn, and Facebook. Configure the providers your App offers. For Discord, set `AUTH_OAUTH_DISCORD_CLIENT_ID` and `AUTH_OAUTH_DISCORD_CLIENT_SECRET` and register the callback `<APP_URL>/api/v1/auth/oauth/discord/callback` in the Discord developer portal. Direct the sign-in button to `/api/v1/auth/oauth/discord/start`.
 
 The generated `internal/auth/README.md` lists each provider's environment variables. Existing generated Apps can rerender with the updated private CLI to pick up the new registry. [Standalone provider clients](../README.md#built-in-oauth-clients)
+
+### Add an OpenID Connect issuer
+
+Construct an OIDC client in the App-owned `NewAuthService` factory in `app/auth.go` or `app/<name>/auth.go`. Change its return type to `(*auth.Service, error)` and return `auth.NewServiceWithBindings(bindings, dependencies, delivery), nil` at the end. Add imports for `context`, `time`, `github.com/goforj/auth/oauth`, and `github.com/goforj/env/v2`.
+
+Before the factory returns, register the client when this App enables OAuth and you explicitly enable the issuer:
+
+```go
+if dependencies.Providers.Policy.Enabled && env.GetBool("AUTH_OAUTH_CORPORATE_ENABLED", "false") {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client, err := oauth.NewOIDC(ctx, oauth.OIDCConfig{
+		Name:         "corporate",
+		Issuer:       env.Get("AUTH_OAUTH_CORPORATE_ISSUER", ""),
+		ClientID:     env.Get("AUTH_OAUTH_CORPORATE_CLIENT_ID", ""),
+		ClientSecret: env.Get("AUTH_OAUTH_CORPORATE_CLIENT_SECRET", ""),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := dependencies.Providers.Register(auth.NewOAuthProvider(client)); err != nil {
+		return nil, err
+	}
+}
+```
+
+Set those variables only in the App that offers this issuer. Use the exact trusted HTTPS tenant or realm issuer URL supplied by Okta, Auth0, Keycloak, or your identity service, including its path.
+
+Discovery runs once during App construction when the opt-in is enabled. A discovery failure stops startup. Apps without the opt-in perform no discovery. Profile fields come from signed ID-token claims and are optional.
+
+Register providers before serving requests. `Register` rejects duplicate names and preserves the stock providers and App policy.
+
+Register `<APP_URL>/api/v1/auth/oauth/corporate/callback` with the issuer, and direct the sign-in button to `/api/v1/auth/oauth/corporate/start`. Run `"$renderer_dir/forj" build` to regenerate wiring and compile the updated factory. The generated adapter carries the OIDC issuer and client binding through the browser flow, so changing the issuer invalidates pending callbacks before exchanging their codes.
 
 ## Upgrade the module
 
