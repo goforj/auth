@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -80,5 +81,23 @@ func TestPreparationEntropyFailure(t *testing.T) {
 	account, err := (auth.PasswordPolicy{}).PrepareLocal(auth.LocalCredentials{Password: "Secret-pass"})
 	if !errors.Is(err, io.EOF) || account != (auth.NewAccount{}) {
 		t.Fatalf("expected entropy failure, got %v", err)
+	}
+}
+
+// TestPasswordFeedback strips private error context while retaining actionable policy feedback.
+func TestPasswordFeedback(t *testing.T) {
+	weak := auth.PasswordPolicy{MinLength: 8}.Validate("short")
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{fmt.Errorf("private lookup: %w", weak), "password must be at least 8 characters"},
+		{fmt.Errorf("private account: %w", auth.ErrWeakPassword), "weak password"},
+		{errors.New("storage credentials unavailable"), ""},
+		{nil, ""},
+	} {
+		if got := auth.PasswordFeedback(test.err); got != test.want {
+			t.Fatalf("feedback = %q, want %q", got, test.want)
+		}
 	}
 }

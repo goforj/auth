@@ -120,3 +120,17 @@ func (NewAccount) String() string { return "[redacted prepared account]" }
 
 // GoString keeps secret fields out of Go-syntax diagnostics.
 func (value NewAccount) GoString() string { return value.String() }
+
+// PasswordFeedback returns the unmet requirements safe to show to an account
+// holder. It discards private context added by applications wrapping the error.
+// Unrelated errors return an empty string.
+func PasswordFeedback(err error) string {
+	var policy weakPasswordError
+	if errors.As(err, &policy) {
+		return policy.Error()
+	}
+	if errors.Is(err, ErrWeakPassword) {
+		return ErrWeakPassword.Error()
+	}
+	return ""
+}
