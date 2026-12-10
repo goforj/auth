@@ -1,19 +1,79 @@
+<p align="center"><img src="docs/assets/logo.png" width="280" alt="auth"></p>
+
 # Auth
 
-Go session credentials for applications that own their account model and database. The first package, `github.com/goforj/auth/session`, reads and issues the access and refresh credentials used by generated GoForj Apps.
+Give a Go application revocable browser sessions while keeping its own account model and migrations. The session store uses the application's GORM connection. A refresh token can rotate once, including when two App processes receive it at the same time.
 
-The package signs HS256 access tokens and checks their signature, expiry, session ID, and account subject. For refresh credentials, it generates an opaque secret, encodes the cookie, and compares the presented secret with the SHA-256 digest stored in the session row. Only the digest belongs in the database. The raw credential belongs in the browser's secure, HTTP-only cookie.
+[![Tests](https://github.com/goforj/auth/actions/workflows/test.yml/badge.svg)](https://github.com/goforj/auth/actions/workflows/test.yml)
 
-## Using session credentials
+## Quick start
 
-Construct `session.NewAccessTokens(signingKey)` with the App's existing signing key. For a new deployment, generate a high-entropy key of at least 32 random bytes and keep it in the App's secret store. Changing the key invalidates existing access tokens.
+With access to the private repository, run the SQLite example from the checkout.
 
-Use `Sign` when issuing an access token and `Verify` when reading one. After verification, the App must load the named session, match its account ID, check expiry and revocation, and confirm the account is eligible. The returned claims alone do not authorize a request.
+```sh
+go run ./examples/browser-session
+```
 
-For a new session, call `NewSessionID` and `NewRefreshToken`. Persist the token's `Digest()` with the session and send `Encode()` to the browser after the write succeeds. On refresh, call `ParseRefreshToken`, load the session by `SessionID()`, and call `Matches` with its stored digest. The caller owns the database operation that replaces the old digest with the next one.
+The example starts after the application has authenticated account 42. It opens a temporary database and creates a signing key for the demonstration. In an application, use the configured database, an existing migration for `auth_sessions`, and a persistent signing key shared by the instances serving that session. [Complete example](examples/browser-session/main.go)
 
-## Development
+### Create and authenticate
 
-Run `go test -race ./...` and `go vet ./...` from the module root. The compatibility tests use the original cookie encoding and claim names. The browser test signs in on a generated SQLite App and switches binaries while keeping the browser open. [Browser upgrade test](integration/README.md)
+```go
+sessions := gormsession.New(func() (*gorm.DB, error) { return db, nil }, 30*time.Minute)
+client := gormsession.Client{UserAgent: "Example browser"}
+row, refresh, err := sessions.Create(ctx, 42, 24*time.Hour, client)
+if err != nil {
+	return err
+}
+access, err := signer.Sign(session.Access{AccountID: row.UserID, SessionID: row.ID, ExpiresAt: time.Now().Add(15 * time.Minute)})
+if err != nil {
+	return err
+}
+active, err := sessions.Authenticate(ctx, signer, access)
+if err != nil {
+	return err
+}
+fmt.Println("Signed in as account", active.UserID)
+// Signed in as account 42
+```
 
-This is an initial private implementation. Session persistence, account lookup, reset and verification flows, and OAuth still run in the generated App. The Go API is provisional.
+The browser receives the signed access token and the encoded refresh credential in secure, HTTP-only cookies. On a protected request, `Authenticate` verifies the signature and expiry, reads the current database record, and matches the session's owner. The App checks that the account is eligible and applies its own permissions.
+
+### Rotate and revoke
+
+```go
+next, _, err := sessions.Rotate(ctx, refresh, 24*time.Hour, client)
+if err != nil {
+	return err
+}
+fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
+// Refresh credential changed: true
+if err := sessions.Revoke(ctx, active.UserID, active.ID); err != nil {
+	return err
+}
+_, err = sessions.Authenticate(ctx, signer, access)
+fmt.Println("Session revoked:", errors.Is(err, gormsession.ErrInactive))
+// Session revoked: true
+```
+
+`Rotate` updates the stored digest only if the presented credential is still current and the session is active. Send the next cookie after the write succeeds. `Renew` extends an active session without rotating its secret. A failed conditional write returns `gormsession.ErrInactive`. An unavailable database returns an operational error. Revocation takes effect on the next authentication read across App instances sharing that database.
+
+## API index
+
+| Category | Functions |
+| --- | --- |
+| Open and use a session | [New, Create, Sign, Authenticate, Active](#create-and-authenticate) |
+| Manage an existing session | [Rotate, Renew, Revoke](#rotate-and-revoke) |
+| Read existing browser credentials | [NewAccessTokens, Verify, ParseRefreshToken, Matches](#credential-formats) |
+
+### Credential formats
+
+The `session` package supports GoForj's existing HS256 access tokens and opaque refresh cookies. `NewAccessTokens` takes the application's existing key. Generate at least 32 random bytes for a new deployment. `Verify` checks the signed credential. Use the store's `Authenticate` for the corresponding database session check.
+
+`ParseRefreshToken` decodes the cookie, `SessionID` identifies its session, and `Matches` compares it with the stored SHA-256 digest. Keep the raw cookie out of logs and the database. [Credential example](session/example_test.go)
+
+## Compatibility and development
+
+This private module targets Go 1.21 or later. The SQLite integration uses a real database with separate connection pools. The generated-App browser check uses the existing schema and requires no session migration. Account lookup, password and verification flows, OAuth, and framework adoption remain under development. [Generated-App upgrade test](integration/README.md)
+
+Run `make test`, `make test-integration`, and `make vet`. Regenerate this README with `make generate` after changing the example or its documentation template.

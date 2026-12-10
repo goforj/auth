@@ -10,5 +10,28 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      - run: go vet ./...
-      - run: go test -race ./...
+      - run: make check-generated
+      - run: make vet
+      - run: make test
+      - run: make test-integration
+  browser-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOPRIVATE: github.com/goforj/auth
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: goforj/goforj
+          ref: 12e884e2ea57a634cde7a32a8f9fe8e4cacf9508
+          path: framework
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: go install github.com/goforj/wire/cmd/wire@v1.3.1
+      - run: npm install --prefix "$RUNNER_TEMP/browser" playwright@1.64.1
+      - run: "$RUNNER_TEMP/browser/node_modules/.bin/playwright install --with-deps chromium"
+      - name: Exercise both generated binaries
+        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" ./integration/upgrade.sh framework

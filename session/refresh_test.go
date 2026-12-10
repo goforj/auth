@@ -1,11 +1,14 @@
 package session_test
 
 import (
+	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -61,5 +64,18 @@ func TestRefreshValidation(t *testing.T) {
 	var zero session.RefreshToken
 	if zero.Encode() != "" || zero.Digest() != "" || zero.Matches("") {
 		t.Fatal("zero value acted as credential")
+	}
+}
+
+// TestEntropyFailure ensures callers receive no credential if the system entropy source fails.
+func TestEntropyFailure(t *testing.T) {
+	original := rand.Reader
+	t.Cleanup(func() { rand.Reader = original })
+	rand.Reader = bytes.NewReader(nil)
+	if _, err := session.NewSessionID(); !errors.Is(err, io.EOF) {
+		t.Fatal(err)
+	}
+	if token, err := session.NewRefreshToken("browser"); !errors.Is(err, io.EOF) || token.Encode() != "" {
+		t.Fatal("unexpected refresh credential")
 	}
 }

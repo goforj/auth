@@ -114,3 +114,14 @@ func TestSigningKeyOwnership(t *testing.T) {
 		t.Fatal("signing key formatting was not redacted")
 	}
 }
+
+// TestUninitializedSigner rejects the zero value on both credential operations.
+func TestUninitializedSigner(t *testing.T) {
+	var zero session.AccessTokens
+	if _, err := zero.Sign(session.Access{AccountID: 1, SessionID: "browser", ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, session.ErrInvalidAccess) {
+		t.Fatal(err)
+	}
+	if _, err := zero.Verify("credential"); !errors.Is(err, session.ErrInvalidAccess) {
+		t.Fatal(err)
+	}
+}

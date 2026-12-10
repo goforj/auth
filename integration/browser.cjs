@@ -80,29 +80,40 @@ async function main() {
         assert.ok(original.some(cookie => cookie.name === name && cookie.httpOnly), "missing HttpOnly cookie " + name)
       }
     })
+    const otherPort = await freePort()
     await serve(upgraded, project, env, port, async base => {
-      // An access-only browser proves this request did not recover through a refresh cookie.
-      await context.clearCookies()
-      await context.addCookies(original.filter(cookie => cookie.name === "auth_access"))
-      assert.equal(await request(page, "GET", "/api/v1/auth/me"), 200, "upgraded access")
-      await context.clearCookies()
-      await context.addCookies(original.filter(cookie => cookie.name === "auth_refresh"))
-      assert.equal(await request(page, "POST", "/api/v1/auth/refresh"), 200, "upgraded refresh")
-      const rotated = await context.cookies()
-      const value = cookies => cookies.find(cookie => cookie.name === "auth_refresh")?.value
-      assert.ok(value(rotated) && value(rotated) !== value(original), "refresh did not rotate")
-      const stale = await browser.newContext()
-      try {
-        await stale.addCookies(original.filter(cookie => cookie.name === "auth_refresh"))
-        const tab = await stale.newPage()
-        await tab.goto(base + "/-/health")
-        assert.equal(await request(tab, "POST", "/api/v1/auth/refresh"), 401, "rotated refresh accepted")
-      } finally { await stale.close() }
-      assert.equal(await request(page, "POST", "/api/v1/auth/logout"), 200, "logout")
-      await context.addCookies(rotated)
-      assert.equal(await request(page, "GET", "/api/v1/auth/me"), 401, "revoked session accepted")
+      await serve(upgraded, project, env, otherPort, async otherBase => {
+        await context.clearCookies()
+        await context.addCookies(original.filter(cookie => cookie.name === "auth_access"))
+        assert.equal(await request(page, "GET", "/api/v1/auth/me"), 200, "upgraded access")
+        const peer = await browser.newContext()
+        try {
+          const otherPage = await peer.newPage()
+          await otherPage.goto(otherBase + "/-/health")
+          const clients = [context, peer]
+          const tabs = [page, otherPage]
+          const oldRefresh = original.filter(cookie => cookie.name === "auth_refresh")
+          for (const client of clients) {
+            await client.clearCookies()
+            await client.addCookies(oldRefresh)
+          }
+          const attempts = await Promise.all(tabs.map(tab => request(tab, "POST", "/api/v1/auth/refresh")))
+          assert.deepEqual([...attempts].sort(), [200, 401], "one process must win rotation")
+          const winner = attempts.indexOf(200)
+          const other = 1 - winner
+          const rotated = await clients[winner].cookies()
+          const value = cookies => cookies.find(cookie => cookie.name === "auth_refresh")?.value
+          assert.ok(value(rotated) && value(rotated) !== value(original), "refresh did not rotate")
+          assert.equal(await request(tabs[other], "POST", "/api/v1/auth/refresh"), 401, "old refresh accepted")
+          // Warm the other instance with a valid credential before revoking on the winner.
+          await clients[other].addCookies(rotated)
+          assert.equal(await request(tabs[other], "GET", "/api/v1/auth/me"), 200, "peer did not recognize session")
+          assert.equal(await request(tabs[winner], "POST", "/api/v1/auth/logout"), 200, "logout")
+          assert.equal(await request(tabs[other], "GET", "/api/v1/auth/me"), 401, "peer accepted revoked session")
+        } finally { await peer.close() }
+      })
     })
-    console.log("Passed Chromium login, binary upgrade, access, refresh rotation, logout and revocation.")
+    console.log("Passed Chromium login, binary upgrade, access, two-instance refresh rotation and cross-instance revocation.")
   } finally {
     if (browser) await browser.close()
     await rm(dir, {recursive: true, force: true})

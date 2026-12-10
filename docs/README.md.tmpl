@@ -1,0 +1,49 @@
+<p align="center"><img src="docs/assets/logo.png" width="280" alt="auth"></p>
+
+# Auth
+
+Give a Go application revocable browser sessions while keeping its own account model and migrations. The session store uses the application's GORM connection. A refresh token can rotate once, including when two App processes receive it at the same time.
+
+[![Tests](https://github.com/goforj/auth/actions/workflows/test.yml/badge.svg)](https://github.com/goforj/auth/actions/workflows/test.yml)
+
+## Quick start
+
+With access to the private repository, run the SQLite example from the checkout.
+
+```sh
+go run ./examples/browser-session
+```
+
+The example starts after the application has authenticated account 42. It opens a temporary database and creates a signing key for the demonstration. In an application, use the configured database, an existing migration for `auth_sessions`, and a persistent signing key shared by the instances serving that session. [Complete example](examples/browser-session/main.go)
+
+### Create and authenticate
+
+{{open}}
+
+The browser receives the signed access token and the encoded refresh credential in secure, HTTP-only cookies. On a protected request, `Authenticate` verifies the signature and expiry, reads the current database record, and matches the session's owner. The App checks that the account is eligible and applies its own permissions.
+
+### Rotate and revoke
+
+{{rotate}}
+
+`Rotate` updates the stored digest only if the presented credential is still current and the session is active. Send the next cookie after the write succeeds. `Renew` extends an active session without rotating its secret. A failed conditional write returns `gormsession.ErrInactive`. An unavailable database returns an operational error. Revocation takes effect on the next authentication read across App instances sharing that database.
+
+## API index
+
+| Category | Functions |
+| --- | --- |
+| Open and use a session | [New, Create, Sign, Authenticate, Active](#create-and-authenticate) |
+| Manage an existing session | [Rotate, Renew, Revoke](#rotate-and-revoke) |
+| Read existing browser credentials | [NewAccessTokens, Verify, ParseRefreshToken, Matches](#credential-formats) |
+
+### Credential formats
+
+The `session` package supports GoForj's existing HS256 access tokens and opaque refresh cookies. `NewAccessTokens` takes the application's existing key. Generate at least 32 random bytes for a new deployment. `Verify` checks the signed credential. Use the store's `Authenticate` for the corresponding database session check.
+
+`ParseRefreshToken` decodes the cookie, `SessionID` identifies its session, and `Matches` compares it with the stored SHA-256 digest. Keep the raw cookie out of logs and the database. [Credential example](session/example_test.go)
+
+## Compatibility and development
+
+This private module targets Go 1.21 or later. The SQLite integration uses a real database with separate connection pools. The generated-App browser check uses the existing schema and requires no session migration. Account lookup, password and verification flows, OAuth, and framework adoption remain under development. [Generated-App upgrade test](integration/README.md)
+
+Run `make test`, `make test-integration`, and `make vet`. Regenerate this README with `make generate` after changing the example or its documentation template.

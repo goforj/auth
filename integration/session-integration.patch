@@ -1,11 +1,23 @@
 diff --git a/templates/internal/auth/service.go.tmpl b/templates/internal/auth/service.go.tmpl
-index 2f9f2343c..cdabf54b9 100644
+index 2f9f2343c..4b8d42a12 100644
 --- a/templates/internal/auth/service.go.tmpl
 +++ b/templates/internal/auth/service.go.tmpl
-@@ -27 +27 @@ import (
+@@ -27 +27,2 @@ import (
 -	"github.com/golang-jwt/jwt/v5"
 +	authsession "github.com/goforj/auth/session"
-@@ -118,6 +118 @@ type SessionTokens struct {
++ "github.com/goforj/auth/session/gormsession"
+@@ -103,0 +105,3 @@ type Service struct {
++	sessionStore *gormsession.Store
++	previousRefresh [refreshSessionLockStripes]previousRefresh
++
+@@ -108,0 +113,6 @@ type Service struct {
++// previousRefresh remembers only the proven predecessor of a successful local rotation.
++type previousRefresh struct {
++	previousDigest string
++	currentDigest string
++}
++
+@@ -118,6 +128 @@ type SessionTokens struct {
 -type accessClaims struct {
 -	UserID    int64  `json:"uid"`
 -	SessionID string `json:"sid"`
@@ -13,106 +25,313 @@ index 2f9f2343c..cdabf54b9 100644
 -	jwt.RegisteredClaims
 -}
 +type accessClaims = authsession.Access
-@@ -475 +470 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+@@ -207 +212 @@ func NewService(
+-	return &Service{
++	svc := &Service{
+@@ -223,0 +229,2 @@ func NewService(
++	svc.sessionStore = gormsession.New(sessions.db.Default, svc.sessionIdleTTL())
++	return svc
+@@ -475 +482 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
 -		user, session, refreshSecret, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
 +		user, session, refreshCredential, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
-@@ -483 +478 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+@@ -481 +488 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-			tokens, err = s.rotateRefreshSession(r.Context(), user, session, r.Request().UserAgent(), r.RealIP())
++			tokens, err = s.rotateRefreshSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
+@@ -483 +490 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
 -			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshSecret, r.Request().UserAgent(), r.RealIP())
 +			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
-@@ -1569,0 +1565,3 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
-+	if session.UserID != claims.AccountID {
-+		return nil, ErrUnauthorized
+@@ -514,0 +522 @@ func (s *Service) Logout(r web.Context) error {
++
+@@ -518,0 +527 @@ func (s *Service) Logout(r web.Context) error {
++
+@@ -520,5 +529,23 @@ func (s *Service) Logout(r web.Context) error {
+-	if sessionID := s.sessionIDFromRequest(r); sessionID != "" {
+-		if err := s.sessions.Revoke(r.Context(), sessionID, time.Now().UTC()); err != nil {
+-{{- if .Components.Metrics }}
+-			flow.Set("failed", "revoke_failed")
+-{{- end }}
++	// Authenticate the logout credential before acting on its session ID.
++	var owner int64
++	var id string
++	if c, err := r.Cookie(AccessCookieName); err == nil {
++		if claims, err := s.parseAccessToken(c.Value); err == nil {
++			owner, id = claims.AccountID, claims.SessionID
++		}
 +	}
-@@ -1583 +1581 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++	if owner == 0 {
++		if c, err := r.Cookie(RefreshCookieName); err == nil {
++			if token, err := authsession.ParseRefreshToken(c.Value); err == nil {
++				row, err := s.sessionStore.Active(r.Context(), token.SessionID())
++				if err != nil && !errors.Is(err, gormsession.ErrInactive) {
++					return err
++				}
++				if err == nil && token.Matches(row.RefreshTokenHash) {
++					owner, id = row.UserID, row.ID
++				}
++			}
++		}
++	}
++	if owner != 0 {
++		if err := s.sessionStore.Revoke(r.Context(), owner, id); err != nil {
+@@ -526,0 +554,2 @@ func (s *Service) Logout(r web.Context) error {
++		s.sessions.invalidateSession(r.Context(), id)
++
+@@ -528,0 +558 @@ func (s *Service) Logout(r web.Context) error {
++
+@@ -1289,0 +1320 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1292,0 +1324 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1295,0 +1328 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1297,0 +1331 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1302,0 +1337 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1304,0 +1340 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1309,0 +1346 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1311,0 +1349 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1315,0 +1354 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1317,0 +1357 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1321 +1361 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+-	if err := s.sessions.Revoke(r.Context(), sessionID, time.Now().UTC()); err != nil {
++	if err := s.sessionStore.Revoke(r.Context(), userID, sessionID); err != nil {
+@@ -1323,0 +1364 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++	s.sessions.invalidateSession(r.Context(), sessionID)
+@@ -1326,0 +1368 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1328,0 +1371 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1330,0 +1374 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1332,0 +1377 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
++
+@@ -1560 +1605 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	claims, err := s.parseAccessToken(cookie.Value)
++	signer, err := s.accessSigner()
+@@ -1562 +1606,0 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "invalid_access_token", nil, nil, nil, time.Now().UTC())
+@@ -1565 +1609 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	session, err := s.sessions.ByID(r.Context(), claims.SessionID)
++	row, err := s.sessionStore.Authenticate(r.Context(), signer, cookie.Value)
+@@ -1567 +1611 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_not_found", claims, nil, nil, time.Now().UTC())
++		s.logAuthRequestDebug(r, "access_cookie_rejected", "invalid_or_inactive_session", nil, nil, nil, time.Now().UTC())
+@@ -1569,0 +1614 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++	session := (*AuthSession)(&row)
+@@ -1571,13 +1616,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	if session.RevokedAt != nil {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_revoked", claims, session, nil, now)
+-		return nil, ErrUnauthorized
+-	}
+-	if now.After(session.ExpiresAt.UTC()) {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_expired", claims, session, nil, now)
+-		return nil, ErrUnauthorized
+-	}
+-	if s.sessionIdleExpired(session, now) {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_idle_expired", claims, session, nil, now)
+-		return nil, ErrUnauthorized
+-	}
 -	user, err := s.users.ByIDProfile(r.Context(), claims.UserID)
-+	user, err := s.users.ByIDProfile(r.Context(), claims.AccountID)
-@@ -1588 +1586 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++	claims := &accessClaims{AccountID: row.UserID, SessionID: row.ID}
++	user, err := s.users.ByIDProfile(r.Context(), row.UserID)
+@@ -1588 +1622 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -	active, err := s.users.Active(r.Context(), claims.UserID)
 +	active, err := s.users.Active(r.Context(), claims.AccountID)
-@@ -1608 +1606,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1608 +1642,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -	sessionID, secret, err := parseRefreshToken(cookie.Value)
 +	refresh, err := authsession.ParseRefreshToken(cookie.Value)
 +	sessionID := refresh.SessionID()
-@@ -1631 +1630 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1613 +1648 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	session, err := s.sessions.ByIDFresh(r.Context(), sessionID)
++	row, err := s.sessionStore.Active(r.Context(), sessionID)
+@@ -1615 +1649,0 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_not_found", &accessClaims{SessionID: sessionID}, nil, nil, time.Now().UTC())
+@@ -1617,0 +1652 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
++	session := (*AuthSession)(&row)
+@@ -1619,14 +1654,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if session.RevokedAt != nil {
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_revoked", &accessClaims{SessionID: sessionID}, session, nil, now)
+-		return nil, nil, "", false, ErrUnauthorized
+-	}
+-	if !session.ExpiresAt.UTC().After(now) {
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_expired", &accessClaims{SessionID: sessionID}, session, nil, now)
+-		return nil, nil, "", false, ErrUnauthorized
+-	}
+-	if s.sessionIdleExpired(session, now) {
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_idle_expired", &accessClaims{SessionID: sessionID}, session, nil, now)
+-		return nil, nil, "", false, ErrUnauthorized
+-	}
 -	if hashRefreshSecret(secret) != session.RefreshTokenHash {
+-		if allowReplay && s.allowRefreshGraceReplay(session, r.Request().UserAgent(), r.RealIP(), now) {
 +	if !refresh.Matches(session.RefreshTokenHash) {
-@@ -1635 +1634 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
++		if allowReplay && s.previousRefresh[refreshSlot(sessionID)] == (previousRefresh{refresh.Digest(), session.RefreshTokenHash}) && s.allowRefreshGraceReplay(session, r.Request().UserAgent(), r.RealIP(), now) {
+@@ -1635 +1658 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
 +				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1640 +1639 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1640 +1663 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
 +				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1644 +1643 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1644 +1667 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
 +				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
-@@ -1648 +1647 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1648 +1671 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -			s.logAuthRequestDebug(r, "refresh_cookie_recovered", "refresh_hash_mismatch_grace", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
 +			s.logAuthRequestDebug(r, "refresh_cookie_recovered", "refresh_hash_mismatch_grace", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
-@@ -1656 +1655 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1656 +1679 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
 +		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1661 +1660 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1661 +1684 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
 +		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1665 +1664 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1665 +1688 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
 +		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
-@@ -1669 +1668 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1669 +1692 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -	return user, session, secret, true, nil
 +	return user, session, refresh.Encode(), true, nil
-@@ -1677 +1676 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+@@ -1677 +1700 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
 -	sessionID, _, err := parseRefreshToken(cookie.Value)
 +	refresh, err := authsession.ParseRefreshToken(cookie.Value)
-@@ -1681 +1680 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+@@ -1681 +1704 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
 -	return sessionID, nil
 +	return refresh.SessionID(), nil
-@@ -1685 +1684 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+@@ -1685,3 +1708,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -	sessionID, err := randomToken(24)
-+	sessionID, err := authsession.NewSessionID()
-@@ -1689 +1688 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-	if err != nil {
+-		return SessionTokens{}, err
++	ttl := s.refreshTTL()
++	if remember {
++		ttl = s.rememberSessionTTL()
+@@ -1689 +1712 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -	refreshSecret, err := randomToken(32)
-+	refresh, err := authsession.NewRefreshToken(sessionID)
-@@ -1701 +1700 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
++	row, refresh, err := s.sessionStore.Create(ctx, user.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
+@@ -1693,18 +1716 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-	now := time.Now().UTC()
+-	sessionTTL := s.refreshTTL()
+-	if remember {
+-		sessionTTL = s.rememberSessionTTL()
+-	}
+-	session := &AuthSession{
+-		ID:               sessionID,
+-		UserID:           user.ID,
 -		RefreshTokenHash: hashRefreshSecret(refreshSecret),
-+		RefreshTokenHash: refresh.Digest(),
-@@ -1710 +1709 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-		ExpiresAt:        now.Add(sessionTTL),
+-		LastSeenAt:       &now,
+-		UserAgent:        strings.TrimSpace(userAgent),
+-		IPAddress:        normalizeIPAddress(ipAddress),
+-	}
+-	if err := s.sessions.Save(ctx, session); err != nil {
+-		return SessionTokens{}, err
+-	}
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
-+	return s.buildTokenPairForSession(user, session, refresh.Encode())
-@@ -1714 +1713 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++	return s.buildTokenPairForSession(user, (*AuthSession)(&row), refresh.Encode())
+@@ -1713,2 +1719,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session *AuthSession, userAgent, ipAddress string) (SessionTokens, error) {
 -	refreshSecret, err := randomToken(32)
-+	refresh, err := authsession.NewRefreshToken(session.ID)
-@@ -1719 +1718 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++// rotateRefreshSession publishes cookies only for the winner of the database comparison.
++func (s *Service) rotateRefreshSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
++	current, err := authsession.ParseRefreshToken(credential)
+@@ -1716 +1723 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-		return SessionTokens{}, err
++		return SessionTokens{}, ErrUnauthorized
+@@ -1718,8 +1725,5 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-	now := time.Now().UTC()
 -	session.RefreshTokenHash = hashRefreshSecret(refreshSecret)
-+	session.RefreshTokenHash = refresh.Digest()
-@@ -1728 +1727 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-	session.RefreshRotatedAt = &now
+-	session.ExpiresAt = now.Add(s.refreshTTL())
+-	session.LastSeenAt = &now
+-	session.UserAgent = strings.TrimSpace(userAgent)
+-	session.IPAddress = normalizeIPAddress(ipAddress)
+-	if err := s.sessions.Save(ctx, session); err != nil {
++	next, expires, err := s.sessionStore.Rotate(ctx, current, s.refreshTTL(), gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
++	if errors.Is(err, gormsession.ErrInactive) {
++		return SessionTokens{}, ErrUnauthorized
++	}
++	if err != nil {
+@@ -1728 +1732,4 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
-+	return s.buildTokenPairForSession(user, session, refresh.Encode())
-@@ -1731 +1730 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++	s.previousRefresh[refreshSlot(row.ID)] = previousRefresh{current.Digest(), next.Digest()}
++	row.ExpiresAt = expires
++	s.sessions.invalidateSession(ctx, row.ID)
++	return s.buildTokenPairForSession(user, row, next.Encode())
+@@ -1731,7 +1738,11 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, session *AuthSession, refreshSecret, userAgent, ipAddress string) (SessionTokens, error) {
-+func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, session *AuthSession, refreshCredential, userAgent, ipAddress string) (SessionTokens, error) {
-@@ -1740 +1739 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
+-	now := time.Now().UTC()
+-	session.ExpiresAt = now.Add(s.refreshTTL())
+-	session.LastSeenAt = &now
+-	session.UserAgent = strings.TrimSpace(userAgent)
+-	session.IPAddress = normalizeIPAddress(ipAddress)
+-	if err := s.sessions.Save(ctx, session); err != nil {
++// issueTokenPairForSession renews a current credential without overwriting a concurrent rotation.
++func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
++	current, err := authsession.ParseRefreshToken(credential)
++	if err != nil {
++		return SessionTokens{}, ErrUnauthorized
++	}
++	expires, err := s.sessionStore.Renew(ctx, current, s.refreshTTL(), gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
++	if errors.Is(err, gormsession.ErrInactive) {
++		return SessionTokens{}, ErrUnauthorized
++	}
++	if err != nil {
+@@ -1740 +1751,3 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
-+	return s.buildTokenPairForSession(user, session, refreshCredential)
-@@ -1872,2 +1871,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
++	row.ExpiresAt = expires
++	s.sessions.invalidateSession(ctx, row.ID)
++	return s.buildTokenPairForSession(user, row, credential)
+@@ -1762,0 +1776,5 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
++	return &s.refreshLocks[refreshSlot(sessionID)]
++}
++
++// refreshSlot keeps the predecessor proof under the same lock as its session.
++func refreshSlot(sessionID string) int {
+@@ -1764 +1782 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
+-	return &s.refreshLocks[int(sum[0])%len(s.refreshLocks)]
++	return int(sum[0]) % refreshSessionLockStripes
+@@ -1768 +1786 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
+-	if session == nil || session.LastSeenAt == nil {
++	if session == nil || session.RefreshRotatedAt == nil {
+@@ -1771 +1789 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
+-	if now.UTC().Sub(session.LastSeenAt.UTC()) > refreshReplayGraceWindow {
++	if now.UTC().Sub(session.RefreshRotatedAt.UTC()) > refreshReplayGraceWindow {
+@@ -1808,12 +1825,0 @@ func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bo
+-func (s *Service) sessionIdleExpired(session *AuthSession, now time.Time) bool {
+-	idleTTL := s.sessionIdleTTL()
+-	if idleTTL <= 0 {
+-		return false
+-	}
+-	reference := session.CreatedAt.UTC()
+-	if session.LastSeenAt != nil {
+-		reference = session.LastSeenAt.UTC()
+-	}
+-	return !reference.Add(idleTTL).After(now.UTC())
+-}
+-
+@@ -1872,2 +1878,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -		if claims.UserID != 0 {
 -			event = event.Int64("user_id", claims.UserID)
 +		if claims.AccountID != 0 {
 +			event = event.Int64("user_id", claims.AccountID)
-@@ -1875,2 +1874,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1875,2 +1881,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -		if claims.ExpiresAt != nil {
 -			expiresAt := claims.ExpiresAt.Time.UTC()
 +		if !claims.ExpiresAt.IsZero() {
 +			expiresAt := claims.ExpiresAt.UTC()
-@@ -1917 +1916 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1917 +1923 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshSecret string) (SessionTokens, error) {
 +func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshCredential string) (SessionTokens, error) {
-@@ -1922 +1921 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
+@@ -1922 +1928 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
 -	tokens.RefreshToken = buildRefreshToken(session.ID, refreshSecret)
 +	tokens.RefreshToken = refreshCredential
-@@ -1927 +1926 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1927 +1933 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	jwtSecret, err := s.jwtSecret()
-+	secret, err := s.jwtSecret()
-@@ -1931,12 +1930 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
++	tokens, err := s.accessSigner()
+@@ -1931,12 +1937,2 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	accessExpiresAt := time.Now().UTC().Add(s.accessTTL())
 -	token := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims{
 -		UserID:    user.ID,
@@ -125,24 +344,29 @@ index 2f9f2343c..cdabf54b9 100644
 -		},
 -	})
 -	accessToken, err := token.SignedString([]byte(jwtSecret))
-+	tokens, err := authsession.NewAccessTokens([]byte(secret))
-@@ -1946,6 +1934,6 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
++	expires := time.Now().UTC().Add(s.accessTTL())
++	access, err := tokens.Sign(authsession.Access{AccountID: user.ID, SessionID: session.ID, Username: user.Username, ExpiresAt: expires})
+@@ -1946,6 +1942,10 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	return SessionTokens{
 -		AccessToken:      accessToken,
 -		AccessExpiresAt:  accessExpiresAt,
 -		RefreshExpiresAt: session.ExpiresAt.UTC(),
 -		SessionID:        session.ID,
 -	}, nil
-+	expires := time.Now().UTC().Add(s.accessTTL())
-+	access, err := tokens.Sign(authsession.Access{AccountID: user.ID, SessionID: session.ID, Username: user.Username, ExpiresAt: expires})
-+	if err != nil {
-+		return SessionTokens{}, err
-+	}
 +	return SessionTokens{AccessToken: access, AccessExpiresAt: expires, RefreshExpiresAt: session.ExpiresAt.UTC(), SessionID: session.ID}, nil
-@@ -1955 +1943 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
--	jwtSecret, err := s.jwtSecret()
++}
++
++// accessSigner reads the App key when an operation first needs it.
++func (s *Service) accessSigner() (*authsession.AccessTokens, error) {
 +	secret, err := s.jwtSecret()
-@@ -1959,8 +1947,6 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
++	if err != nil {
++		return nil, err
++	}
++	return authsession.NewAccessTokens([]byte(secret))
+@@ -1955 +1955 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+-	jwtSecret, err := s.jwtSecret()
++	tokens, err := s.accessSigner()
+@@ -1959,8 +1959,2 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	claims := &accessClaims{}
 -	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (any, error) {
 -		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -151,25 +375,21 @@ index 2f9f2343c..cdabf54b9 100644
 -		return []byte(jwtSecret), nil
 -	})
 -	if err != nil || !token.Valid {
-+	tokens, err := authsession.NewAccessTokens([]byte(secret))
-+	if err != nil {
-+		return nil, ErrUnauthorized
-+	}
 +	claims, err := tokens.Verify(raw)
 +	if err != nil {
-@@ -1969 +1955 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1969 +1963 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	return claims, nil
 +	return &claims, nil
-@@ -1974 +1960 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1974 +1968 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -		sessionID, _, err := parseRefreshToken(cookie.Value)
 +		refresh, err := authsession.ParseRefreshToken(cookie.Value)
-@@ -1976 +1962 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1976 +1970 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -			return sessionID
 +			return refresh.SessionID()
-@@ -1990 +1976 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
+@@ -1990 +1984 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
 -			return claims.UserID
 +			return claims.AccountID
-@@ -2201,16 +2186,0 @@ func hashOpaqueToken(secret string) string {
+@@ -2201,16 +2194,0 @@ func hashOpaqueToken(secret string) string {
 -func hashRefreshSecret(secret string) string {
 -	return hashOpaqueToken(secret)
 -}
@@ -186,3 +406,22 @@ index 2f9f2343c..cdabf54b9 100644
 -	return parts[0], parts[1], nil
 -}
 -
+diff --git a/templates/internal/auth/service_integration_test.go.tmpl b/templates/internal/auth/service_integration_test.go.tmpl
+index 087001a3f..e21cf7a5a 100644
+--- a/templates/internal/auth/service_integration_test.go.tmpl
++++ b/templates/internal/auth/service_integration_test.go.tmpl
+@@ -2595 +2595 @@ func TestRequireAuthSkipsLastSeenWriteWhenFreshIntegration(t *testing.T) {
+-func TestRequireAuthUsesCachedSessionForFreshAccessIntegration(t *testing.T) {
++func TestRequireAuthChecksRevocationDespiteWarmSessionCacheIntegration(t *testing.T) {
+@@ -2609 +2609 @@ func TestRequireAuthUsesCachedSessionForFreshAccessIntegration(t *testing.T) {
+-	// Prime both repo caches before mutating the backing rows.
++	// Keep a stale snapshot in the local cache while another writer revokes the session.
+@@ -2621,2 +2621 @@ func TestRequireAuthUsesCachedSessionForFreshAccessIntegration(t *testing.T) {
+-		"UPDATE auth_sessions SET revoked_at = ?, expires_at = ? WHERE id = ?",
+-		expiredAt,
++		"UPDATE auth_sessions SET revoked_at = ? WHERE id = ?",
+@@ -2650,2 +2649,2 @@ func TestRequireAuthUsesCachedSessionForFreshAccessIntegration(t *testing.T) {
+-	if rec.Code != http.StatusOK {
+-		t.Fatalf("cached access auth status = %d, want %d\nbody:\n%s", rec.Code, http.StatusOK, rec.Body.String())
++	if rec.Code != http.StatusUnauthorized {
++		t.Fatalf("cached access auth status = %d, want %d\nbody:\n%s", rec.Code, http.StatusUnauthorized, rec.Body.String())

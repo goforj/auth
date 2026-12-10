@@ -42,7 +42,7 @@ type accessClaims struct {
 
 // Sign creates a GoForj HS256 token for an account and its persisted session.
 func (tokens *AccessTokens) Sign(access Access) (string, error) {
-	if access.AccountID <= 0 || !validSessionID(access.SessionID) || access.ExpiresAt.IsZero() {
+	if len(tokens.key) == 0 || access.AccountID <= 0 || !validSessionID(access.SessionID) || access.ExpiresAt.IsZero() {
 		return "", ErrInvalidAccess
 	}
 	claims := accessClaims{
@@ -60,6 +60,9 @@ func (tokens *AccessTokens) Sign(access Access) (string, error) {
 
 // Verify checks the signature, expiry and account binding. The caller must also check the persisted session and account.
 func (tokens *AccessTokens) Verify(encoded string) (Access, error) {
+	if len(tokens.key) == 0 {
+		return Access{}, ErrInvalidAccess
+	}
 	var claims accessClaims
 	_, err := jwt.ParseWithClaims(encoded, &claims, func(*jwt.Token) (any, error) {
 		return tokens.key, nil
