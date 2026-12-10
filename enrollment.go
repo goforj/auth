@@ -108,3 +108,15 @@ func (err weakPasswordError) Error() string { return string(err) }
 
 // Unwrap permits errors.Is to distinguish policy denials from hashing failures.
 func (err weakPasswordError) Unwrap() error { return ErrWeakPassword }
+
+// String keeps secret fields out of ordinary diagnostics.
+func (LocalCredentials) String() string { return "[redacted local credentials]" }
+
+// GoString keeps secret fields out of Go-syntax diagnostics.
+func (value LocalCredentials) GoString() string { return value.String() }
+
+// String keeps secret fields out of ordinary diagnostics.
+func (NewAccount) String() string { return "[redacted prepared account]" }
+
+// GoString keeps secret fields out of Go-syntax diagnostics.
+func (value NewAccount) GoString() string { return value.String() }

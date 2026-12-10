@@ -77,11 +77,15 @@ func (verificationGrant) TableName() string { return "auth_email_verifications" 
 // RequestPasswordReset accepts missing, inactive, throttled, delivered, and delivery-failed requests uniformly.
 // Infrastructure failures remain errors for private reporting; delivery failures are private result metadata.
 func (grants *Grants) RequestPasswordReset(ctx context.Context, login string, client auth.GrantClient) (auth.GrantRequestResult, error) {
+	login = strings.ToLower(strings.TrimSpace(login))
+	if login == "" {
+		return auth.GrantRequestResult{}, nil
+	}
 	db, err := grants.open()
 	if err != nil {
 		return auth.GrantRequestResult{}, err
 	}
-	account, err := grants.bind(db).ByLogin(ctx, strings.ToLower(strings.TrimSpace(login)))
+	account, err := grants.bind(db).ByLogin(ctx, login)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return auth.GrantRequestResult{}, nil
 	}
@@ -183,17 +187,17 @@ func (grants *Grants) ResetPassword(ctx context.Context, encoded, password strin
 	if err != nil {
 		return err
 	}
-	hash, err := grants.passwords.Hash(password)
-	if err != nil {
-		return err
-	}
 	db, err := grants.open()
 	if err != nil {
 		return err
 	}
 	var observed resetGrant
-	if err := db.WithContext(ctx).Where("token_hash = ?", token.Digest()).Take(&observed).Error; err != nil {
+	if err := db.WithContext(ctx).Where("token_hash = ? AND used_at IS NULL AND expires_at > ?", token.Digest(), time.Now().UTC()).Take(&observed).Error; err != nil {
 		return grantLookupError(err)
+	}
+	hash, err := grants.passwords.Hash(password)
+	if err != nil {
+		return err
 	}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		accounts := grants.bind(tx)

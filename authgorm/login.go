@@ -98,7 +98,9 @@ func (login *LocalAuthentication) Authenticate(ctx context.Context, input auth.L
 		if !observed.Active {
 			return auth.LoginResult{}, auth.ErrInvalidCredentials
 		}
-		passwordMatches = bcrypt.CompareHashAndPassword([]byte(observed.PasswordHash), []byte(input.Password)) == nil
+		matches := bcrypt.CompareHashAndPassword([]byte(observed.PasswordHash), []byte(input.Password)) == nil
+		// Older provider-only accounts store the shared dummy hash used for missing local accounts.
+		passwordMatches = matches && hasLocalPassword(observed.PasswordHash)
 	}
 	var result auth.LoginResult
 	var denial error
@@ -228,6 +230,15 @@ func (login *LocalAuthentication) recordAttempt(ctx context.Context, tx *gorm.DB
 		return false, err
 	}
 	return attempt.BlockedUntil != nil && attempt.BlockedUntil.After(now), nil
+}
+
+// hasLocalPassword distinguishes real bcrypt credentials from initial provider-only placeholders.
+func hasLocalPassword(hash string) bool {
+	if hash == invalidPasswordHash {
+		return false
+	}
+	_, err := bcrypt.Cost([]byte(hash))
+	return err == nil
 }
 
 // normalizeLoginIP retains the original host/port normalization for throttle keys and session metadata.

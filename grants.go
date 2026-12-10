@@ -147,3 +147,9 @@ func grantDigest(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
 }
+
+// String keeps secret fields out of ordinary diagnostics.
+func (GrantRequestResult) String() string { return "[redacted grant outcome]" }
+
+// GoString keeps secret fields out of Go-syntax diagnostics.
+func (value GrantRequestResult) GoString() string { return value.String() }

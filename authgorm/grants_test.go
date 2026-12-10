@@ -142,7 +142,7 @@ func TestGrantDeliveryAndResends(t *testing.T) {
 		delivered = message
 		return deliveryFailure
 	}}, authgorm.GrantOptions{})
-	for _, login := range []string{"missing", "inactive"} {
+	for _, login := range []string{"", "missing", "inactive"} {
 		result, err := service.RequestPasswordReset(ctx, login, auth.GrantClient{})
 		if err != nil || result.Token != "" || result.DeliveryError != nil {
 			t.Fatalf("public denial response %+v: %v", result, err)

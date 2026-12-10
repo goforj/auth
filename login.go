@@ -57,3 +57,15 @@ type LoginResult struct {
 	Refresh   session.RefreshToken
 	ExpiresAt time.Time
 }
+
+// String keeps secret fields out of ordinary diagnostics.
+func (LoginInput) String() string { return "[redacted login credentials]" }
+
+// GoString keeps secret fields out of Go-syntax diagnostics.
+func (value LoginInput) GoString() string { return value.String() }
+
+// String keeps secret fields out of ordinary diagnostics.
+func (Credential) String() string { return "[redacted account credential]" }
+
+// GoString keeps secret fields out of Go-syntax diagnostics.
+func (value Credential) GoString() string { return value.String() }
