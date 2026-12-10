@@ -13,3 +13,16 @@ The private renderer keeps legacy auth when `render.auth_module` is absent. Set 
 With private repository read access, run `AUTH_VERIFY_MODULE_PINS=1 ./integration/upgrade.sh /path/to/goforj` to also build the same generated sources against two remote module pins. The test creates a stock account with each binary and checks that the newer module restores username and email trimming. It checks every Go source file before and after both builds. [Module pin test](module-pin.sh)
 
 Protected-request recovery extends the server session and writes only the access cookie. Explicit refresh rotates the secret and updates the browser refresh cookie's expiry. This lets the browser receive a delayed recovery response after explicit refresh and keep its new refresh cookie. Each instance retains a bounded, two-second proof of its own last rotation for in-flight protected requests. A request arriving at another instance with a previous refresh cookie must retry with the current browser credential. All participating instances should use the updated adapter before relying on cross-instance revocation.
+
+## Protected request cost
+
+Set `AUTH_MEASURE_REQUESTS=200` for the upgrade run to measure the protected profile route. The test alternates between two local App processes using one SQLite database. It counts queries to the account and session tables from GORM logs. It repeats the requests with the session cache's file path below a regular file, forcing cache I/O to fail. [Measurement script](request-cost.py)
+
+One local run of the original App and the adopted App at module pin `9dba9cd` measured the following warm requests. Latencies include SQL logging and loopback HTTP. The SQL counts describe the cost of checking current eligibility on every request.
+
+| Binary | Session cache | Reads per request | Writes per request | Median | 95th percentile |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original | Memory | 0 | 0 | 0.28 ms | 2.49 ms |
+| Original | Unavailable | 3 | 0 | 0.21 ms | 0.29 ms |
+| Adopted | Memory | 2 | 0 | 0.48 ms | 2.10 ms |
+| Adopted | Unavailable | 2 | 0 | 0.19 ms | 0.28 ms |

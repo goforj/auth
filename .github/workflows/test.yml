@@ -22,6 +22,8 @@ jobs:
       GOWORK: "off"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: goforj/goforj
@@ -36,6 +38,7 @@ jobs:
       - name: Exercise both generated binaries
         env:
           AUTH_VERIFY_MODULE_PINS: "1"
+          AUTH_MEASURE_REQUESTS: "100"
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: credential.https://github.com.helper
