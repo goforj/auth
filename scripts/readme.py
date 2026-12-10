@@ -34,6 +34,17 @@ sections = (
 )
 
 
+def excerpt(path, start):
+    source = path.read_text()
+    first, last = (f"// example:{mark}\n" for mark in (start, "end-" + start))
+    if source.count(first) != 1 or source.count(last) != 1:
+        raise SystemExit(f"missing or duplicate snippet boundary for {start}")
+    body, boundary, _ = source.split(first, 1)[1].partition(last)
+    if not boundary:
+        raise SystemExit(f"example boundaries are reversed for {start}")
+    return dedent(body.rstrip())
+
+
 def render_page():
     page = (root / "docs/README.md.tmpl").read_text()
     programs = {path.parent.name for path in (root / "examples").glob("*/main.go")}
@@ -43,14 +54,7 @@ def render_page():
         raise SystemExit("Each runnable example needs a command and an indexed excerpt")
     groups = {}
     for category, example, start, names in sections:
-        source = (root / "examples" / example / "main.go").read_text()
-        first, last = (f"// example:{mark}\n" for mark in (start, "end-" + start))
-        if source.count(first) != 1 or source.count(last) != 1:
-            raise SystemExit(f"missing or duplicate snippet boundary for {start}")
-        excerpt, boundary, _ = source.split(first, 1)[1].partition(last)
-        if not boundary:
-            raise SystemExit(f"example boundaries are reversed for {start}")
-        body = dedent(excerpt.rstrip())
+        body = excerpt(root / "examples" / example / "main.go", start)
         slot = "{{" + start + "}}"
         title = "### " + " · ".join(names) + "\n"
         headings = re.findall(r"^#{1,6} .+$", page.partition(slot)[0], re.MULTILINE)
@@ -70,6 +74,8 @@ def render_page():
     rows = ["| Category | Functions |", "| ---: | :--- |"]
     rows.extend(f"| **{category}** | {' · '.join(links)} |" for category, links in groups.items())
     page = page.replace("{{index}}", "\n".join(rows))
+    bindings = excerpt(root / "integration/testdata/custommembers/app/auth.go", "member-bindings")
+    page = page.replace("{{member-bindings}}", f"```go\n{bindings}\n```")
     output = (root / "examples/goforj-web/output.txt").read_text().rstrip()
     page = page.replace("{{transcript}}", f"```text\n{output}\n```")
     if "{{" in page:

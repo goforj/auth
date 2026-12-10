@@ -2,7 +2,7 @@
 <p align="center">
   <img src="docs/assets/logo.png" width="260" alt="GoForj auth">
 </p>
-<p align="center">Password and provider sign-in for Go, with your own user model.</p>
+<p align="center">Password and OAuth sign-in for Go, with your own account schema and signup flow.</p>
 <p align="center">
   <a href="go.mod"><img src="docs/assets/badges/go.svg" alt="Minimum Go version"></a>
   <a href="LICENSE"><img src="docs/assets/badges/license.svg" alt="MIT license"></a>
@@ -11,14 +11,14 @@
 <!-- goforj:navigation:start -->
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#customization">Your user model</a> ·
+  <a href="#customization">Customization</a> ·
   <a href="#runnable-examples">Examples</a> ·
   <a href="#api-index">API index</a> ·
   <a href="docs/generated-projects.md">Generated Projects</a>
 </p>
 <!-- goforj:navigation:end -->
 
-Auth verifies credentials and manages revocable browser sessions in SQLite, MySQL, or PostgreSQL through GORM. Your application owns its migrations, signup rules, and authorization checks.
+Start with the stock `users` table or use account adapters to sign people in against your existing schema. Your app owns its models, migrations, signup flow, and authorization rules. Password checks, account recovery, and browser sessions can then be upgraded together with `go get`.
 
 ## Quick start
 
@@ -40,6 +40,33 @@ go -C examples/goforj-web run .
 
 For a standard-library server, the [net/http example](examples/browser-authentication/main.go) also shows a protected profile route, cookie refresh, and logout.
 
+<a name="customization"></a>
+<a name="use-your-own-user-model"></a>
+
+## Customize your accounts and flows
+
+| What you want | Where to change it |
+| --- | --- |
+| Add an organization or a profile field | Add it to your model and migration. The members app returns `organization_id` from its own profile route. [Member model](integration/testdata/custommembers/internal/members/member.go) · [Profile route](integration/testdata/custommembers/internal/members/controller.go) |
+| Use an existing account table | Supply account adapters for password login, recovery, and OAuth as needed. The members example maps `handle` to username and `address` to email. [Members adapters](integration/testdata/custommembers/internal/members/accounts.go) · [Adapter contract tests](authgorm/accounttest/README.md) |
+| Replace a generated route | Register your handler and middleware in `app/auth_routes.go`. [App-owned routes](integration/README.md#app-owned-routes-and-api-metadata) |
+| Send branded recovery emails | Implement `GrantDelivery` to send reset and verification links through your mailer. [Delivery interface](grants.go) · [Custom delivery](integration/testdata/custommembers/app/auth.go) |
+| Issue a session after your own sign-in flow | Pass the verified account ID to the session store. [Runnable session example](examples/browser-session/main.go) |
+
+### NewEnrollment · CreateLocal
+
+For invitation-only signup, pass your insert to `CreateLocal`. Auth hashes the password. The callback claims the invitation and writes its organization ID on the member in the same transaction. A failed insert leaves the invitation usable. [Runnable invitation example](examples/invited-member/main.go)
+
+{{enroll}}
+
+### Wire an existing members table
+
+In a generated App, select the adapters in `app/auth.go`. This App closes public signup and uses its own recovery mailer. Existing members can still sign in and reset their passwords. [Complete App wiring](integration/testdata/custommembers/app/auth.go)
+
+{{member-bindings}}
+
+The adapters use `int64` account IDs. Your Project owns its migrations, including the session and recovery tables required by the GORM services. Rerendering preserves your account model, App wiring, and applied migrations. [Upgrade the module or maintain a local copy](docs/generated-projects.md#upgrade-the-module)
+
 ## Install in your app
 
 With `github.com/goforj/auth` in `GOPRIVATE`, install the module from your app directory.
@@ -48,23 +75,7 @@ With `github.com/goforj/auth` in `GOPRIVATE`, install the module from your app d
 go get github.com/goforj/auth
 ```
 
-Apply the account and session migrations before serving requests. Use a persistent signing key shared by the replicas. [SQLite schema](examples/internal/demo/accounts.sql) · [Token signing](examples/internal/demo/tokens.go) · [Existing browser sessions](authgorm/migrations/browser-sessions.md)
-
-<a name="customization"></a>
-
-## Use your own user model
-
-### NewEnrollment · CreateLocal
-
-Pass your account insert to `CreateLocal`. Here `proof.createMember` claims an invitation and inserts the member in one transaction. A failed insert leaves the invitation usable. [Invitation example](examples/invited-member/main.go)
-
-{{enroll}}
-
-| Change | Edit |
-| --- | --- |
-| Add a profile field | Your model and migration. Return the field in your [public profile](authgorm/browser.go). |
-| Use an existing account table | Map its columns in your [account bindings](integration/testdata/custommembers/internal/members/accounts.go). |
-| Customize a generated App | Set signup and mail delivery in `auth.go`. Replace routes in `auth_routes.go`. [Adoption, upgrades, and local copies](docs/generated-projects.md) |
+Apply your migrations before serving requests. The GORM services support SQLite, MySQL, and PostgreSQL. Use a persistent signing key shared by the replicas. [SQLite schema](examples/internal/demo/accounts.sql) · [Token signing](examples/internal/demo/tokens.go) · [Existing browser sessions](authgorm/migrations/browser-sessions.md)
 
 ## Runnable examples
 

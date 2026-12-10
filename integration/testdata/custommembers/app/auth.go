@@ -21,9 +21,11 @@ func NewAuthService(connections *database.Connections, dependencies auth.Service
 	}
 	providers.Policy = dependencies.Providers.Policy
 	dependencies.Providers = providers
+	// example:member-bindings
 	bindings := members.BindAccounts(connections.Default)
 	bindings.AllowSignup = false
 	return auth.NewServiceWithBindings(bindings, dependencies, brandedDelivery{}), nil
+	// example:end-member-bindings
 }
 
 // fixtureProvider exercises ordinary browser OAuth routes without contacting an external provider.
