@@ -49,6 +49,7 @@ def main():
             prefix = [] if app == "app" else [app]
             run([renderer, *prefix, "build"], project, env)
         run(["go", "test", "-count=1", "./internal/starterui", "./app/..."], project, env)
+        run(["go", "test", "-count=1", "-run", "^TestSensitiveAuth", "./internal/http"], project, env)
         run(["node", library / "integration/starter-login.cjs", project], project, env)
         print("Passed full Project build and signed in through Vue, React and server-rendered Apps.")
     finally:
