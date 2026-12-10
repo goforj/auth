@@ -18,6 +18,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 ## Account flows
 
 - [x] Authenticate stock and custom accounts through the same transaction contract. Cover legacy password hashes, account lockout, identifier and IP throttling, inactive accounts, and session issuance. [Login tests](../authgorm/login_test.go)
+- [x] Run a reusable account binding contract against the stock model and the Project's renamed members model. Verify account and session rollback, competing recovery claims, and OAuth provisioning on real PostgreSQL and MySQL. [Account contract](../authgorm/accounttest/README.md) · [SQL transactions](../integration/sqlsessions/transactions_test.go)
 - [ ] Exercise local login, enrollment, and verification policy through the adopted App's normal HTTP and CLI entry points across all supported databases.
 - [x] Enroll a member with a required organization through an App-owned invitation. A failed insert rolls back the claim and concurrent claims create one member. [Enrollment tests](../authgorm/enrollment_test.go)
 - [x] Run the stock and invitation paths through generated Apps. The custom members App requires an organization, disables public local and first-time provider signup, and accepts a linked provider for an existing account. [Custom members fixture](../integration/custom-members.py)
