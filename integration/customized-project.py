@@ -11,7 +11,10 @@ import tempfile
 
 
 def run(args, cwd, env):
-    return subprocess.run(args, cwd=cwd, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
+    result = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise RuntimeError(f"{args[0]} {args[1]} exited with status {result.returncode}")
+    return result.stdout
 
 
 def edit_once(path, before, after):
@@ -99,7 +102,7 @@ def main():
         binary = project / "bin/app"
         run([binary, "migrate"], project, env)
         run([binary, "auth:create-user", "--username", "lee", "--email", "lee@example.test",
-             "--password", secrets.token_urlsafe(32)], project, env)
+             "--password", "Test-1!" + secrets.token_urlsafe(32)], project, env)
         with sqlite3.connect(env["DB_SQLITE_DATABASE"]) as db:
             if db.execute("SELECT organization_id FROM users WHERE username = 'lee'").fetchone() != (7,):
                 raise RuntimeError("the enrolled member lost its Project-owned organization")

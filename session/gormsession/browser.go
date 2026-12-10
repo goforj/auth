@@ -122,7 +122,8 @@ func (browser *BrowserStore) Recover(ctx context.Context, accountID int64, prese
 		return BrowserRecovery{}, err
 	}
 	if !presented.Matches(row.Session.RefreshTokenHash) {
-		return browser.predecessor(row, presented, client, now)
+		// A peer may have committed its rotation while this read was waiting.
+		return browser.predecessor(row, presented, client, time.Now().UTC())
 	}
 	expires := row.Session.ExpiresAt
 	if projected := now.Add(ttl); projected.After(expires) {

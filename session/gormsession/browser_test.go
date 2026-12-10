@@ -1,8 +1,11 @@
 package gormsession_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +62,9 @@ func TestBrowserSlidingAndLegacy(t *testing.T) {
 	row, token, err := store.Create(ctx, 1, time.Hour, client)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if result, err := store.Recover(ctx, 1, token, time.Hour, client, false); err != nil || result.Refresh.Encode() != "" {
+		t.Fatalf("early valid access unnecessarily rotated: %v", err)
 	}
 	result, err := store.Recover(ctx, 1, token, time.Hour, client, true)
 	if err != nil || result.Refresh.Encode() != "" || result.Predecessor {
@@ -186,5 +192,168 @@ func TestBrowserIdleDisabled(t *testing.T) {
 	}
 	if _, err := first.Recover(ctx, 1, result.Refresh, 3*time.Hour, gormsession.Client{}, true); !errors.Is(err, gormsession.ErrInactive) {
 		t.Fatalf("revoked CAS published successor: %v", err)
+	}
+}
+
+// TestBrowserFailures keeps input denials, entropy failures, and operational failures distinct without publishing credentials.
+func TestBrowserFailures(t *testing.T) {
+	ctx := context.Background()
+	db, store, _ := browserFixture(t, 10*time.Minute)
+	row, current, err := store.Create(ctx, 1, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("connection unavailable")
+	failed := gormsession.NewBrowser(func() (*gorm.DB, error) { return nil, failure }, 0)
+	if _, _, err := failed.Create(ctx, 1, time.Hour, gormsession.Client{}); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	if _, _, err := failed.Rotate(ctx, current, time.Hour, gormsession.Client{}); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	if _, err := failed.Recover(ctx, 1, current, time.Hour, gormsession.Client{}, true); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	for _, invalid := range []struct {
+		id  int64
+		ttl time.Duration
+	}{{0, time.Hour}, {1, 0}} {
+		if _, _, err := failed.Create(ctx, invalid.id, invalid.ttl, gormsession.Client{}); !errors.Is(err, gormsession.ErrInactive) {
+			t.Fatalf("invalid create: %v", err)
+		}
+		if _, err := failed.Recover(ctx, invalid.id, current, invalid.ttl, gormsession.Client{}, true); !errors.Is(err, gormsession.ErrInactive) {
+			t.Fatalf("invalid recover: %v", err)
+		}
+	}
+	for _, token := range []session.RefreshToken{{}, current} {
+		if _, _, err := failed.Rotate(ctx, token, 0, gormsession.Client{}); !errors.Is(err, gormsession.ErrInactive) {
+			t.Fatalf("invalid rotate: %v", err)
+		}
+	}
+	if _, err := store.Recover(ctx, 1, session.RefreshToken{}, time.Hour, gormsession.Client{}, true); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := store.Recover(cancelled, 1, current, time.Hour, gormsession.Client{}, true); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if err := db.Table("auth_sessions").Where("id = ?", row.ID).UpdateColumn("browser_refresh_expires_at", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	original := rand.Reader
+	t.Cleanup(func() { rand.Reader = original })
+	rand.Reader = bytes.NewReader(nil)
+	if _, token, err := store.Create(ctx, 1, time.Hour, gormsession.Client{}); !errors.Is(err, io.EOF) || token.Encode() != "" {
+		t.Fatalf("create entropy failure: %v", err)
+	}
+	if token, _, err := store.Rotate(ctx, current, time.Hour, gormsession.Client{}); !errors.Is(err, io.EOF) || token.Encode() != "" {
+		t.Fatalf("rotate entropy failure: %v", err)
+	}
+	if result, err := store.Recover(ctx, 1, current, time.Hour, gormsession.Client{}, true); !errors.Is(err, io.EOF) || result.Refresh.Encode() != "" {
+		t.Fatalf("recover entropy failure: %v", err)
+	}
+	rand.Reader = original
+	if err := db.Callback().Update().Before("gorm:update").Register("browser:write-failure", func(tx *gorm.DB) { tx.AddError(failure) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.Rotate(ctx, current, time.Hour, gormsession.Client{}); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	if _, err := store.Recover(ctx, 1, current, time.Hour, gormsession.Client{}, true); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+}
+
+// TestBrowserLegacyWriterMismatch rejects stale predecessor evidence after a direct ordinary-store rotation.
+func TestBrowserLegacyWriterMismatch(t *testing.T) {
+	db, browser, _ := browserFixture(t, time.Hour)
+	ctx := context.Background()
+	_, original, err := browser.Create(ctx, 1, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, _, err := browser.Rotate(ctx, original, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, _, err := gormsession.New(func() (*gorm.DB, error) { return db, nil }, 0).Rotate(ctx, next, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := browser.Recover(ctx, 1, original, time.Hour, gormsession.Client{}, true); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("older predecessor recovered after a legacy rotation: %v", err)
+	}
+	if result, err := browser.Recover(ctx, 1, current, time.Hour, gormsession.Client{}, false); err != nil || result.Refresh.Encode() == "" {
+		t.Fatalf("current legacy writer credential could not establish its own browser marker: %v", err)
+	}
+}
+
+// TestBrowserUnchangedRows accepts a current no-op renewal while refusing an initial marker that was not confirmed written.
+func TestBrowserUnchangedRows(t *testing.T) {
+	db, store, _ := browserFixture(t, 10*time.Minute)
+	ctx := context.Background()
+	_, token, err := store.Create(ctx, 1, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Update().After("gorm:update").Register("browser:unchanged", func(tx *gorm.DB) { tx.RowsAffected = 0 }); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := store.Recover(ctx, 1, token, time.Hour, gormsession.Client{}, true); err != nil || result.Refresh.Encode() != "" {
+		t.Fatalf("unchanged current renewal failed: %v", err)
+	}
+	if row, token, err := store.Create(ctx, 2, time.Hour, gormsession.Client{}); !errors.Is(err, gormsession.ErrInactive) || row.ID != "" || token.Encode() != "" {
+		t.Fatalf("unconfirmed marker published: %v", err)
+	}
+}
+
+// TestBrowserCASLoserUsesCommittedPredecessor forces another pool to win after the browser state read but before its write.
+func TestBrowserCASLoserUsesCommittedPredecessor(t *testing.T) {
+	db, first, other := browserFixture(t, 10*time.Minute)
+	ctx := context.Background()
+	client := gormsession.Client{UserAgent: "browser", IPAddress: "127.0.0.1"}
+	row, original, err := first.Create(ctx, 1, time.Hour, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table("auth_sessions").Where("id = ?", row.ID).UpdateColumn("browser_refresh_expires_at", time.Now().UTC()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Update().Before("gorm:update").Register("browser:competing-winner", func(tx *gorm.DB) {
+		if _, _, err := other.Rotate(ctx, original, time.Hour, client); err != nil {
+			tx.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := first.Recover(ctx, 1, original, time.Hour, client, true)
+	if err != nil || !result.Predecessor || result.Refresh.Encode() != "" {
+		t.Fatalf("losing response did not use committed predecessor proof: %v", err)
+	}
+}
+
+// TestBrowserRotationDuringRead accepts a committed predecessor when another replica
+// rotates after the request starts and before its first database read returns.
+func TestBrowserRotationDuringRead(t *testing.T) {
+	db, first, peer := browserFixture(t, time.Hour)
+	ctx := context.Background()
+	client := gormsession.Client{UserAgent: "browser", IPAddress: "127.0.0.1"}
+	_, old, err := peer.Create(ctx, 1, time.Hour, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const callback = "test:rotate_before_observed_read"
+	if err := db.Callback().Query().Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if _, _, err := peer.Rotate(ctx, old, time.Hour, client); err != nil {
+			tx.AddError(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Callback().Query().Remove(callback) })
+	result, err := first.Recover(ctx, 1, old, time.Hour, client, true)
+	if err != nil || !result.Predecessor || result.Refresh.SessionID() != "" {
+		t.Fatalf("in-flight recovery did not preserve winning cookie: %v", err)
 	}
 }
