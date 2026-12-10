@@ -1,0 +1,188 @@
+diff --git a/templates/internal/auth/service.go.tmpl b/templates/internal/auth/service.go.tmpl
+index 2f9f2343c..cdabf54b9 100644
+--- a/templates/internal/auth/service.go.tmpl
++++ b/templates/internal/auth/service.go.tmpl
+@@ -27 +27 @@ import (
+-	"github.com/golang-jwt/jwt/v5"
++	authsession "github.com/goforj/auth/session"
+@@ -118,6 +118 @@ type SessionTokens struct {
+-type accessClaims struct {
+-	UserID    int64  `json:"uid"`
+-	SessionID string `json:"sid"`
+-	Username  string `json:"usr"`
+-	jwt.RegisteredClaims
+-}
++type accessClaims = authsession.Access
+@@ -475 +470 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		user, session, refreshSecret, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
++		user, session, refreshCredential, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
+@@ -483 +478 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshSecret, r.Request().UserAgent(), r.RealIP())
++			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
+@@ -1569,0 +1565,3 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++	if session.UserID != claims.AccountID {
++		return nil, ErrUnauthorized
++	}
+@@ -1583 +1581 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	user, err := s.users.ByIDProfile(r.Context(), claims.UserID)
++	user, err := s.users.ByIDProfile(r.Context(), claims.AccountID)
+@@ -1588 +1586 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	active, err := s.users.Active(r.Context(), claims.UserID)
++	active, err := s.users.Active(r.Context(), claims.AccountID)
+@@ -1608 +1606,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	sessionID, secret, err := parseRefreshToken(cookie.Value)
++	refresh, err := authsession.ParseRefreshToken(cookie.Value)
++	sessionID := refresh.SessionID()
+@@ -1631 +1630 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if hashRefreshSecret(secret) != session.RefreshTokenHash {
++	if !refresh.Matches(session.RefreshTokenHash) {
+@@ -1635 +1634 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
++				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
+@@ -1640 +1639 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
++				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
+@@ -1644 +1643 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
++				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
+@@ -1648 +1647 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-			s.logAuthRequestDebug(r, "refresh_cookie_recovered", "refresh_hash_mismatch_grace", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
++			s.logAuthRequestDebug(r, "refresh_cookie_recovered", "refresh_hash_mismatch_grace", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
+@@ -1656 +1655 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
++		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
+@@ -1661 +1660 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
++		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
+@@ -1665 +1664 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
++		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
+@@ -1669 +1668 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	return user, session, secret, true, nil
++	return user, session, refresh.Encode(), true, nil
+@@ -1677 +1676 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+-	sessionID, _, err := parseRefreshToken(cookie.Value)
++	refresh, err := authsession.ParseRefreshToken(cookie.Value)
+@@ -1681 +1680 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+-	return sessionID, nil
++	return refresh.SessionID(), nil
+@@ -1685 +1684 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-	sessionID, err := randomToken(24)
++	sessionID, err := authsession.NewSessionID()
+@@ -1689 +1688 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-	refreshSecret, err := randomToken(32)
++	refresh, err := authsession.NewRefreshToken(sessionID)
+@@ -1701 +1700 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-		RefreshTokenHash: hashRefreshSecret(refreshSecret),
++		RefreshTokenHash: refresh.Digest(),
+@@ -1710 +1709 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+-	return s.buildTokenPairForSession(user, session, refreshSecret)
++	return s.buildTokenPairForSession(user, session, refresh.Encode())
+@@ -1714 +1713 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-	refreshSecret, err := randomToken(32)
++	refresh, err := authsession.NewRefreshToken(session.ID)
+@@ -1719 +1718 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-	session.RefreshTokenHash = hashRefreshSecret(refreshSecret)
++	session.RefreshTokenHash = refresh.Digest()
+@@ -1728 +1727 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-	return s.buildTokenPairForSession(user, session, refreshSecret)
++	return s.buildTokenPairForSession(user, session, refresh.Encode())
+@@ -1731 +1730 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+-func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, session *AuthSession, refreshSecret, userAgent, ipAddress string) (SessionTokens, error) {
++func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, session *AuthSession, refreshCredential, userAgent, ipAddress string) (SessionTokens, error) {
+@@ -1740 +1739 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
+-	return s.buildTokenPairForSession(user, session, refreshSecret)
++	return s.buildTokenPairForSession(user, session, refreshCredential)
+@@ -1872,2 +1871,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+-		if claims.UserID != 0 {
+-			event = event.Int64("user_id", claims.UserID)
++		if claims.AccountID != 0 {
++			event = event.Int64("user_id", claims.AccountID)
+@@ -1875,2 +1874,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+-		if claims.ExpiresAt != nil {
+-			expiresAt := claims.ExpiresAt.Time.UTC()
++		if !claims.ExpiresAt.IsZero() {
++			expiresAt := claims.ExpiresAt.UTC()
+@@ -1917 +1916 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+-func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshSecret string) (SessionTokens, error) {
++func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshCredential string) (SessionTokens, error) {
+@@ -1922 +1921 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
+-	tokens.RefreshToken = buildRefreshToken(session.ID, refreshSecret)
++	tokens.RefreshToken = refreshCredential
+@@ -1927 +1926 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+-	jwtSecret, err := s.jwtSecret()
++	secret, err := s.jwtSecret()
+@@ -1931,12 +1930 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+-	accessExpiresAt := time.Now().UTC().Add(s.accessTTL())
+-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims{
+-		UserID:    user.ID,
+-		SessionID: session.ID,
+-		Username:  user.Username,
+-		RegisteredClaims: jwt.RegisteredClaims{
+-			Subject:   fmt.Sprintf("%d", user.ID),
+-			ExpiresAt: jwt.NewNumericDate(accessExpiresAt),
+-			IssuedAt:  jwt.NewNumericDate(time.Now().UTC()),
+-		},
+-	})
+-	accessToken, err := token.SignedString([]byte(jwtSecret))
++	tokens, err := authsession.NewAccessTokens([]byte(secret))
+@@ -1946,6 +1934,6 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+-	return SessionTokens{
+-		AccessToken:      accessToken,
+-		AccessExpiresAt:  accessExpiresAt,
+-		RefreshExpiresAt: session.ExpiresAt.UTC(),
+-		SessionID:        session.ID,
+-	}, nil
++	expires := time.Now().UTC().Add(s.accessTTL())
++	access, err := tokens.Sign(authsession.Access{AccountID: user.ID, SessionID: session.ID, Username: user.Username, ExpiresAt: expires})
++	if err != nil {
++		return SessionTokens{}, err
++	}
++	return SessionTokens{AccessToken: access, AccessExpiresAt: expires, RefreshExpiresAt: session.ExpiresAt.UTC(), SessionID: session.ID}, nil
+@@ -1955 +1943 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+-	jwtSecret, err := s.jwtSecret()
++	secret, err := s.jwtSecret()
+@@ -1959,8 +1947,6 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+-	claims := &accessClaims{}
+-	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (any, error) {
+-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+-			return nil, ErrUnauthorized
+-		}
+-		return []byte(jwtSecret), nil
+-	})
+-	if err != nil || !token.Valid {
++	tokens, err := authsession.NewAccessTokens([]byte(secret))
++	if err != nil {
++		return nil, ErrUnauthorized
++	}
++	claims, err := tokens.Verify(raw)
++	if err != nil {
+@@ -1969 +1955 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+-	return claims, nil
++	return &claims, nil
+@@ -1974 +1960 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+-		sessionID, _, err := parseRefreshToken(cookie.Value)
++		refresh, err := authsession.ParseRefreshToken(cookie.Value)
+@@ -1976 +1962 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+-			return sessionID
++			return refresh.SessionID()
+@@ -1990 +1976 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
+-			return claims.UserID
++			return claims.AccountID
+@@ -2201,16 +2186,0 @@ func hashOpaqueToken(secret string) string {
+-func hashRefreshSecret(secret string) string {
+-	return hashOpaqueToken(secret)
+-}
+-
+-func buildRefreshToken(sessionID, secret string) string {
+-	return str.Of(sessionID).Trim().String() + "." + str.Of(secret).Trim().String()
+-}
+-
+-func parseRefreshToken(value string) (string, string, error) {
+-	parts := strings.Split(strings.TrimSpace(value), ".")
+-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+-		return "", "", ErrUnauthorized
+-	}
+-	return parts[0], parts[1], nil
+-}
+-
