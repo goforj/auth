@@ -19,9 +19,11 @@ const invalidPasswordHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9r4XN0S7MsOoJ162i3A1
 
 // LocalAuthentication authenticates credentials with transaction-bound account and session mutations.
 type LocalAuthentication struct {
-	open   func() (*gorm.DB, error)
-	bind   func(*gorm.DB) LocalAccounts
-	policy auth.LoginPolicy
+	open            func() (*gorm.DB, error)
+	bind            func(*gorm.DB) LocalAccounts
+	policy          auth.LoginPolicy
+	browserSessions bool
+	browserIdle     time.Duration
 }
 
 // NewLocalAuthentication binds required storage dependencies without opening or migrating the database.
@@ -164,8 +166,7 @@ func (login *LocalAuthentication) Authenticate(ctx context.Context, input auth.L
 		if input.Remember {
 			ttl = login.policy.RememberTTL
 		}
-		store := gormsession.New(func() (*gorm.DB, error) { return tx, nil }, 0)
-		row, refresh, err := store.Create(ctx, current.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(input.UserAgent), IPAddress: ip})
+		row, refresh, err := login.createSession(ctx, tx, current.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(input.UserAgent), IPAddress: ip})
 		if err != nil {
 			return err
 		}
