@@ -1,5 +1,7 @@
+GET /me 401
+POST /login 200
 Signed in as alice
-Verified account 1
-Profile response: Alice
-Refresh credential changed: true
-Session revoked: true
+GET /me 200
+Profile: Alice
+POST /logout 204
+GET /me 401

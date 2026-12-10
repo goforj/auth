@@ -1,0 +1,7 @@
+Linked existing account: true
+Provider identity: offline/alice-subject
+New session issued: false
+Return to: /account/connections
+Original session preserved: true
+Signed in with signup closed: true
+Protected profile: alice

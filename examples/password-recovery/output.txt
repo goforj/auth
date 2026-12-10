@@ -1,0 +1,6 @@
+Reset email delivered after commit
+Password reset completed
+Replacement password accepted
+Original password rejected
+Existing session revoked
+Used reset token rejected

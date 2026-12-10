@@ -1,20 +1,19 @@
-"""Generate the auth README from runnable Go programs and measured unit coverage."""
+"""Generate the auth README from runnable Go programs."""
 import argparse
-import json
 import re
-import subprocess
-import tempfile
 from pathlib import Path
 from textwrap import dedent
 
 root = Path(__file__).resolve().parents[1]
 sections = (
-    ("Password login", "browser-authentication", "login", "after-login", ("NewLocalAuthentication", "Authenticate")),
+    ("HTTP", "browser-authentication", "protected", "middleware", ("NewBrowserAuthentication", "Protect", "ProfileFromContext")),
+    ("Password login", "browser-authentication", "login", "http-login", ("NewLocalAuthentication", "Authenticate", "Sign")),
+    ("Login response", "browser-authentication", "http-login", "protected", ("Login", "Write")),
+    ("Logout", "browser-authentication", "middleware", "end", ("FromContext", "Revoke", "Clear")),
     ("Enrollment", "invited-member", "enroll", "end", ("CreateLocal",)),
-    ("Browser authentication", "browser-authentication", "protected", "middleware", ("NewBrowserAuthentication", "FromContext")),
-    ("HTTP middleware", "browser-authentication", "middleware", "end", ("Protect", "ProfileFromContext")),
-    ("Session storage", "browser-session", "open", "rotate", ("Create", "Sign", "Authenticate")),
-    ("Session lifecycle", "browser-session", "rotate", "end", ("Rotate", "Revoke")),
+    ("Recovery", "password-recovery", "reset", "end", ("NewGrants", "RequestPasswordReset", "ResetPassword")),
+    ("Provider redirect", "provider-sign-in", "provider", "after-begin", ("Begin",)),
+    ("Provider callback", "provider-sign-in", "callback", "end", ("Complete",)),
 )
 
 
@@ -43,35 +42,11 @@ def render_page():
         page = page.replace(title, "\n".join(anchors) + "\n\n" + title)
         page = page.replace(slot, "```go\n" + body + "\n```")
     page = page.replace("{{index}}", "\n".join(rows))
+    output = (root / "examples/browser-authentication/output.txt").read_text().rstrip()
+    page = page.replace("{{transcript}}", f"```text\n{output}\n```")
     if "{{" in page:
         raise SystemExit("README contains an unresolved slot")
     return page
-
-
-def measure_units():
-    packages = [".", "./authweb", "./oauth", "./session"]
-    with tempfile.TemporaryDirectory() as tmp:
-        profile = Path(tmp) / "units.cover"
-        run = subprocess.run(
-            ["go", "test", "-json", "-coverprofile", str(profile), *packages],
-            cwd=root, capture_output=True, text=True,
-        )
-        if run.returncode:
-            raise SystemExit(run.stdout + run.stderr)
-        events = (json.loads(line) for line in run.stdout.splitlines())
-        tests = sum(1 for e in events if e.get("Action") == "pass" and e.get("Test") and "/" not in e["Test"])
-        covered = total = 0
-        for line in profile.read_text().splitlines()[1:]:
-            _, statements, hits = line.rsplit(" ", 2)
-            total += int(statements)
-            if int(hits):
-                covered += int(statements)
-    if not tests or not total:
-        raise SystemExit("missing unit test or coverage results")
-    # Truncate to avoid displaying full coverage if a small fraction is missing.
-    tenths = covered * 1000 // total
-    coverage = f"{tenths // 10}.{tenths % 10}%" if tenths % 10 else f"{tenths // 10}%"
-    return str(tests), coverage
 
 
 def badge(label, value, color):
@@ -93,14 +68,10 @@ def main():
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
     files = {"README.md": render_page()}
-    tests, coverage = measure_units()
     go_version = re.search(r"^go (\S+)$", (root / "go.mod").read_text(), re.MULTILINE)[1]
     for name, label, value, color in (
         ("license", "license", "MIT", "#0074ad"),
         ("go", "go", go_version + "+", "#0074ad"),
-        ("status", "status", "private preview", "#555c68"),
-        ("tests", "unit tests", tests, "#26723a"),
-        ("coverage", "unit coverage", coverage, "#26723a"),
     ):
         files[f"docs/assets/badges/{name}.svg"] = badge(label, value, color)
     for relative, contents in files.items():
