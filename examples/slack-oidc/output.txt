@@ -1,0 +1,3 @@
+Authorization host: slack.com
+Signed in with: slack
+Profile email: alice@example.test

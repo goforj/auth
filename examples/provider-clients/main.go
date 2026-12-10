@@ -75,7 +75,13 @@ func run(ctx context.Context, db *gorm.DB) error {
 		ClientSecret: "example-linkedin-secret",
 	})
 	// example:end-linkedin
-	for _, provider := range []oauth.Provider{github, google, microsoft, apple, gitlab, discord, linkedin} {
+	// example:facebook
+	facebook := oauth.NewFacebook(oauth.FacebookConfig{
+		ClientConfig: oauth.ClientConfig{ClientID: "example-facebook-id"},
+		ClientSecret: "example-facebook-secret",
+	})
+	// example:end-facebook
+	for _, provider := range []oauth.Provider{github, google, microsoft, apple, gitlab, discord, linkedin, facebook} {
 		start, err := flows.Begin(ctx, provider, authgorm.OAuthStartInput{})
 		if err != nil {
 			return err
@@ -93,5 +99,6 @@ func run(ctx context.Context, db *gorm.DB) error {
 	// gitlab gitlab.com
 	// discord discord.com
 	// linkedin www.linkedin.com
+	// facebook www.facebook.com
 	return nil
 }

@@ -2,6 +2,7 @@ package authgorm
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -168,7 +169,7 @@ func (flows *OAuth) Begin(ctx context.Context, provider oauth.Provider, input OA
 		return OAuthStart{}, err
 	}
 	now := time.Now().UTC()
-	row := oauthState{Provider: name, State: state, CodeVerifier: verifier, Nonce: nonce, BrowserBindingHash: oauthBindingDigest(browser), AppID: flows.options.AppID, CallbackURI: callbackURI, RedirectTo: safeOAuthRedirect(input.RedirectTo), ExpiresAt: now.Add(flows.options.StateTTL), CreatedAt: now, UpdatedAt: now}
+	row := oauthState{Provider: name, State: state, CodeVerifier: verifier, Nonce: nonce, BrowserBindingHash: oauthBrowserBinding(provider, browser), AppID: flows.options.AppID, CallbackURI: callbackURI, RedirectTo: safeOAuthRedirect(input.RedirectTo), ExpiresAt: now.Add(flows.options.StateTTL), CreatedAt: now, UpdatedAt: now}
 	authorizationURL, err := provider.AuthCodeURL(&oauth.State{State: state, CodeVerifier: verifier, Nonce: nonce}, callbackURI)
 	if err != nil {
 		return OAuthStart{}, err
@@ -205,7 +206,7 @@ func (flows *OAuth) claim(ctx context.Context, db *gorm.DB, provider oauth.Provi
 	now := time.Now().UTC()
 	var row oauthState
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		query := tx.Model(&oauthState{}).Where("provider = ? AND state = ? AND browser_binding_hash = ? AND app_id = ? AND callback_uri = ? AND used_at IS NULL AND expires_at > ?", name, input.State, oauthBindingDigest(input.BrowserBinding), flows.options.AppID, callbackURI, now)
+		query := tx.Model(&oauthState{}).Where("provider = ? AND state = ? AND browser_binding_hash = ? AND app_id = ? AND callback_uri = ? AND used_at IS NULL AND expires_at > ?", name, input.State, oauthBrowserBinding(provider, input.BrowserBinding), flows.options.AppID, callbackURI, now)
 		// Binding the original principal in the claim also leaves an invalid browser/account attempt unconsumed.
 		if input.Principal.AccountID > 0 && input.Principal.SessionID != "" {
 			query = query.Where("link_user_id IS NULL OR (link_user_id = ? AND link_session_id = ?)", input.Principal.AccountID, input.Principal.SessionID)
@@ -267,6 +268,16 @@ func oauthRandom(size int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(value), nil
+}
+
+// oauthBrowserBinding rejects a changed issuer before the authorization code can leave the App.
+func oauthBrowserBinding(provider oauth.Provider, browser string) string {
+	if binding := oauth.StateBinding(provider); binding != "" {
+		mac := hmac.New(sha256.New, []byte(browser))
+		mac.Write([]byte(binding))
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	return oauthBindingDigest(browser)
 }
 
 // oauthBindingDigest avoids storing the browser's bearer secret in persistent state.

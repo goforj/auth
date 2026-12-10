@@ -34,6 +34,8 @@ sections = (
     ("Built-in OAuth clients", "provider-clients", "gitlab", ("NewGitLab",)),
     ("Built-in OAuth clients", "provider-clients", "discord", ("NewDiscord",)),
     ("Built-in OAuth clients", "provider-clients", "linkedin", ("NewLinkedIn",)),
+    ("Built-in OAuth clients", "provider-clients", "facebook", ("NewFacebook",)),
+    ("OpenID Connect", "slack-oidc", "slack-oidc", ("NewOIDC",)),
 )
 
 

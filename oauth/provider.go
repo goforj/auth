@@ -38,8 +38,8 @@ type State struct {
 }
 
 // Callback preserves the authorization-code callback input, including legacy optional PKCE and nonce.
-// A supplied nonce is checked by Apple. Other built-ins resolve identity through authenticated
-// UserInfo responses rather than ID token claims. State validation belongs to the application.
+// OIDC requires a bound nonce and verifier. Apple checks a supplied nonce.
+// State validation belongs to the application.
 type Callback struct {
 	Code         string `json:"-"`
 	State        string
@@ -92,6 +92,7 @@ type Client struct {
 	http                                      *http.Client
 	resolve                                   func(context.Context, tokenResponse, Callback) (Identity, error)
 	apple                                     *AppleConfig
+	oidc                                      *oidcSettings
 }
 
 // Name returns the stable provider identifier used in persisted identity keys.
@@ -113,7 +114,7 @@ func (p *Client) AuthCodeURL(state *State, redirectURI string) (string, error) {
 	if !p.Enabled() {
 		return "", ErrDisabled
 	}
-	if state == nil || strings.TrimSpace(state.State) == "" || strings.TrimSpace(state.CodeVerifier) == "" || strings.TrimSpace(redirectURI) == "" {
+	if state == nil || (p.oidc != nil && strings.TrimSpace(state.Nonce) == "") || strings.TrimSpace(state.State) == "" || strings.TrimSpace(state.CodeVerifier) == "" || strings.TrimSpace(redirectURI) == "" {
 		return "", ErrInvalidCallback
 	}
 	endpoint, err := url.Parse(p.authURL)
@@ -146,7 +147,8 @@ func (p *Client) ResolveIdentity(ctx context.Context, callback Callback) (Identi
 	if !p.Enabled() {
 		return Identity{}, ErrDisabled
 	}
-	if strings.TrimSpace(callback.Code) == "" || strings.TrimSpace(callback.RedirectURI) == "" {
+	if strings.TrimSpace(callback.Code) == "" || strings.TrimSpace(callback.RedirectURI) == "" ||
+		(p.oidc != nil && (strings.TrimSpace(callback.Nonce) == "" || strings.TrimSpace(callback.CodeVerifier) == "")) {
 		return Identity{}, ErrInvalidCallback
 	}
 	if ctx == nil {
@@ -220,6 +222,11 @@ func newClient(name string, cfg ClientConfig, secret, authURL, tokenURL string, 
 // request bounds response bodies and avoids including provider response data in errors.
 func (p *Client) request(ctx context.Context, method, endpoint string, form url.Values, token string, target any) error {
 	var body io.Reader
+	basic := p.oidc != nil && p.oidc.basic && method == http.MethodPost && endpoint == p.tokenURL && form != nil
+	if basic {
+		form.Del("client_id")
+		form.Del("client_secret")
+	}
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
@@ -229,6 +236,9 @@ func (p *Client) request(ctx context.Context, method, endpoint string, form url.
 	}
 	if req.URL.Host == "" || req.URL.User != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
 		return ErrInvalidConfig
+	}
+	if basic {
+		req.SetBasicAuth(url.QueryEscape(p.clientID), url.QueryEscape(p.secret))
 	}
 	req.Header.Set("Accept", "application/json")
 	if form != nil {

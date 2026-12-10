@@ -115,6 +115,7 @@ go run ./examples/invited-member          # Enroll a member using an invitation.
 go run ./examples/password-recovery       # Reset a password and revoke the previous session.
 go run ./examples/email-verification      # Deliver a verification link and redeem it.
 go run ./examples/provider-clients        # Build a redirect with each built-in provider.
+go run ./examples/slack-oidc              # Discover Slack and verify a signed fixture ID token.
 go run ./examples/provider-sign-in        # Link, sign in, list connections, and unlink.
 go run ./examples/browser-session         # Create, authenticate, rotate, and revoke a session.
 ```
@@ -134,7 +135,8 @@ go run ./examples/browser-session         # Create, authenticate, rotate, and re
 | **Provider accounts** | [NewOAuth](#api-oauth-newoauth) · [Begin](#api-begin-link-begin) · [Complete](#api-complete-link-complete) · [Identities](#api-connections-identities) · [Unlink](#api-unlink-unlink) |
 | **Access credentials** | [NewAccessTokens](#api-signer-newaccesstokens) · [Sign](#api-access-sign) · [Store.Authenticate](#api-access-store-authenticate) |
 | **Session storage** | [gormsession.New](#api-create-session-gormsession-new) · [Create](#api-create-session-create) · [Rotate](#api-rotate-rotate) |
-| **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) · [NewGitLab](#api-gitlab-newgitlab) · [NewDiscord](#api-discord-newdiscord) · [NewLinkedIn](#api-linkedin-newlinkedin) |
+| **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) · [NewGitLab](#api-gitlab-newgitlab) · [NewDiscord](#api-discord-newdiscord) · [NewLinkedIn](#api-linkedin-newlinkedin) · [NewFacebook](#api-facebook-newfacebook) |
+| **OpenID Connect** | [NewOIDC](#api-slack-oidc-newoidc) |
 
 ## Password login
 
@@ -462,7 +464,7 @@ fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
 
 ## Built-in OAuth clients
 
-Choose GitHub, Google, Microsoft, Apple, GitLab.com, Discord, or LinkedIn. Pass its client to `Begin`. The example prints each authorization host using disposable credentials. [Provider configuration program](examples/provider-clients/main.go) · [Enable a provider in a generated App](docs/generated-projects.md#enable-an-oauth-provider)
+Choose GitHub, Google, Microsoft, Apple, GitLab.com, Discord, LinkedIn, or Facebook. Pass its client to `Begin`. The example prints each authorization host using disposable credentials. [Provider configuration program](examples/provider-clients/main.go) · [Enable a provider in a generated App](docs/generated-projects.md#enable-an-oauth-provider)
 
 <details>
 <summary>Provider configuration examples</summary>
@@ -552,7 +554,43 @@ linkedin := oauth.NewLinkedIn(oauth.ProfileConfig{
 })
 ```
 
+<a name="api-facebook-newfacebook"></a>
+
+### NewFacebook
+
+Register your web callback with the Meta app. Facebook Login uses Graph API v27.0 and app-scoped user IDs. An email returned by Facebook remains unverified. [Meta web login setup](https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow/)
+
+```go
+facebook := oauth.NewFacebook(oauth.FacebookConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-facebook-id"},
+	ClientSecret: "example-facebook-secret",
+})
+```
+
 </details>
+
+## OpenID Connect
+
+<a name="api-slack-oidc-newoidc"></a>
+
+### NewOIDC
+
+Configure a trusted issuer once at startup. For Slack, register your HTTPS callback and enable the `openid`, `profile`, and `email` scopes. The example supplies an offline HTTP client. Omit `HTTPClient` for a hosted issuer. [Runnable Slack example](examples/slack-oidc/main.go) · [Slack app setup](https://docs.slack.dev/authentication/sign-in-with-slack/)
+
+```go
+provider, err := oauth.NewOIDC(ctx, oauth.OIDCConfig{
+	Name: "slack", Issuer: "https://slack.com",
+	ClientID: "example-slack-id", ClientSecret: "example-slack-secret",
+	HTTPClient: httpClient,
+})
+if err != nil {
+	return err
+}
+```
+
+Pass the client to the same sign-in and linking routes as the built-in providers. Auth checks the signed ID token and nonce, then reads the profile from its claims. The callback uses single-use browser state and PKCE. [Start and complete a sign-in](#provider-accounts)
+
+Give each issuer a unique lowercase route name such as `staff` or `slack`. Auth scopes the stored subject to the issuer, so two issuers can both return account `42`. Keep the name and issuer stable across upgrades. When replacing a custom adapter that saved raw subjects, have users link the new provider from an authenticated session before retiring the old one.
 
 ## Development
 

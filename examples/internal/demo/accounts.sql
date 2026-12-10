@@ -6,6 +6,7 @@ CREATE TABLE users (
     username TEXT NOT NULL UNIQUE,
     email TEXT NOT NULL UNIQUE,
     display_name TEXT NOT NULL,
+    avatar_url TEXT NOT NULL DEFAULT '',
     password_hash TEXT NOT NULL,
     active BOOLEAN NOT NULL,
     email_verified_at DATETIME,
