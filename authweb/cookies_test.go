@@ -60,3 +60,55 @@ func TestCookieScopeAndRotation(t *testing.T) {
 		}
 	}
 }
+
+// TestCookieNameValidation rejects ambiguous or invalid wire names before emitting partial credentials.
+func TestCookieNameValidation(t *testing.T) {
+	for _, policy := range []authweb.Cookies{
+		{},
+		{AccessName: "access", RefreshName: "refresh"},
+		{AccessName: "session", RefreshName: "Session"},
+		{AccessName: "!#$%&'*+-.^_`|~09Az", RefreshName: "refresh"},
+	} {
+		if err := policy.Validate(); err != nil {
+			t.Fatalf("valid names rejected: %v", err)
+		}
+	}
+	invalid := []authweb.Cookies{
+		{AccessName: "same", RefreshName: "same"},
+		{AccessName: "auth_refresh"},
+		{RefreshName: "auth_access"},
+	}
+	for _, name := range []string{" ", "access token", "access;token", "access=token", "access/token", "access:token", "access,token", "access\"token", "access\\token", "access(token)", "access[token]", "access{token}", "access?token", "access@token", "access\ttoken", "access\rtoken", "access\ntoken", "access\x00token", "access\x7ftoken", "accès"} {
+		invalid = append(invalid, authweb.Cookies{AccessName: name}, authweb.Cookies{RefreshName: name})
+	}
+	for i, policy := range invalid {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			if err := policy.Validate(); err == nil {
+				t.Fatal("invalid names accepted")
+			}
+			for name, operation := range map[string]func(http.ResponseWriter){
+				"write": func(w http.ResponseWriter) {
+					policy.Write(w, authweb.SessionTokens{AccessToken: "access", RefreshToken: "refresh", AccessExpiresAt: time.Now().Add(time.Hour), RefreshExpiresAt: time.Now().Add(time.Hour)})
+				},
+				"clear": func(w http.ResponseWriter) { policy.Clear(w) },
+				"read": func(http.ResponseWriter) {
+					policy.Read(httptest.NewRequest(http.MethodGet, "/", nil))
+				},
+				"cookie": func(http.ResponseWriter) { policy.Cookie("oauth_state", "state", time.Now().Add(time.Hour)) },
+			} {
+				t.Run(name, func(t *testing.T) {
+					w := httptest.NewRecorder()
+					defer func() {
+						if recover() == nil {
+							t.Fatal("invalid configuration did not fail fast")
+						}
+						if len(w.Header().Values("Set-Cookie")) != 0 {
+							t.Fatal("invalid configuration wrote partial credentials")
+						}
+					}()
+					operation(w)
+				})
+			}
+		})
+	}
+}

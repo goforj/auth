@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/goforj/auth"
 	"github.com/goforj/auth/authgorm"
+	"github.com/goforj/auth/authweb"
 	"github.com/goforj/auth/session"
 	"github.com/goforj/auth/session/gormsession"
 	"gorm.io/driver/sqlite"
@@ -88,7 +92,23 @@ func run() error {
 	principal, _ := auth.FromContext(verified.Context(ctx))
 	fmt.Println("Signed in as account", principal.AccountID)
 	// Signed in as account 42
+	// example:middleware
+	protect := authweb.Protect(authweb.Cookies{}, browser.Authenticate, directClient)
+	mux := http.NewServeMux()
+	mux.Handle("GET /me", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
+		fmt.Fprintln(w, profile.DisplayName)
+	})))
 	// example:end
+	request := httptest.NewRequest(http.MethodGet, "https://app.example.test/me", nil)
+	request.AddCookie(&http.Cookie{Name: "auth_access", Value: access})
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		return fmt.Errorf("profile returned HTTP %d", response.Code)
+	}
+	fmt.Print("Profile response: ", response.Body.String())
+	// Profile response: Alice
 	rotated, err := browser.Refresh(ctx, refresh.Encode(), client)
 	if err != nil {
 		return err
@@ -102,4 +122,10 @@ func run() error {
 	fmt.Println("Session revoked:", errors.Is(err, authgorm.ErrBrowserUnauthorized))
 	// Session revoked: true
 	return nil
+}
+
+// directClient identifies the peer for an App that accepts connections directly.
+func directClient(r *http.Request) session.Client {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return session.Client{UserAgent: r.UserAgent(), IPAddress: ip}
 }

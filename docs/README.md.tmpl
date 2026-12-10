@@ -30,6 +30,12 @@ Pass the resulting context to downstream handlers. Your App can load permissions
 
 Apply the browser tracking migration before enabling refresh recovery. Pass both cookie values to `Authenticate`. When `verified.Tokens` is present, pass it to `authweb.Cookies.Write` to update the browser. The explicit refresh endpoint uses `browser.Refresh`. [Complete browser example](examples/browser-authentication/main.go) · [Browser session migration](authgorm/migrations/browser-sessions.md)
 
+### Protect a standard HTTP handler
+
+{{middleware}}
+
+This handler receives the typed public profile after a successful authentication. `directClient` reads the peer address from the connection. If the App runs behind a proxy, pass the client resolver that implements its trusted proxy policy. The middleware writes cookie changes before invoking the handler and returns a generic error if the database is unavailable.
+
 ### Rotate and revoke
 
 {{rotate}}
@@ -60,10 +66,25 @@ Mount `authweb.RequestPasswordReset`, `authweb.ConfirmPasswordReset`, and `authw
 
 The optional `oauth` package includes GitHub, Google, Microsoft, and Apple clients. A Project can supply another implementation of `oauth.Provider`. The GORM integration claims a browser-bound state before it exchanges the authorization code. A verified identity is keyed by provider and subject. An email collision requires an explicit link from an authenticated session. [Provider contract](oauth/provider.go) · [OAuth tests](authgorm/oauth_test.go)
 
+## Customize a generated App
+
+The private generator seeds the user model, migration files, and an auth provider for each App. To add an optional field, edit the Project model and add a migration. To use a different account table, bind its credential lookups and targeted updates in the provider. The same local-login, grant, and OAuth services then work against your schema. The members fixture uses a required organization and a separate invitation table. [Members model](integration/testdata/custommembers/internal/members/member.go) · [App provider](integration/testdata/custommembers/app/auth.go) · [Adapter contract tests](authgorm/accounttest/README.md)
+
+Edit `app/auth_routes.go` or `app/<name>/auth_routes.go` to replace one endpoint, including its middleware policy. Bind a branded mailer or adjust public signup in the App provider. The renderer preserves those edits across module upgrades. Your application owns roles and permissions. [Private generator adoption](integration/README.md)
+
+If you need different credential or session semantics, copy the module at your selected revision into `third_party/goforj-auth`, keep its module declaration, and record the upstream revision. Run this from the Project root to select the copy.
+
+```sh
+go mod edit -replace=github.com/goforj/auth=./third_party/goforj-auth
+```
+
+Rerendering preserves the replacement. To resume upstream upgrades, remove the replacement with `go mod edit -dropreplace=github.com/goforj/auth` and select the desired revision with `go get`.
+
 ## API index
 
 | Category | Functions |
 | --- | --- |
+| Protect an HTTP handler | [Protect, ProfileFromContext](#protect-a-standard-http-handler) |
 | Authenticate a protected request | [NewBrowserAuthentication, Authenticate, Context, FromContext](#authenticate-a-protected-request) |
 | Open and use a session | [New, Create, Sign, Authenticate, Active](#create-and-authenticate) |
 | Enroll a local account | [NewEnrollment, CreateLocal, CreateAccount](#enroll-a-member-with-a-custom-schema) |

@@ -13,7 +13,7 @@ import (
 )
 
 // ErrBrowserUnauthorized indicates that no presented credential establishes a currently eligible browser session.
-var ErrBrowserUnauthorized = errors.New("unauthorized browser session")
+var ErrBrowserUnauthorized = auth.ErrBrowserUnauthorized
 
 // browserActivityInterval preserves bounded account and session activity writes for authenticated requests.
 const browserActivityInterval = 5 * time.Minute
@@ -69,6 +69,16 @@ type BrowserResult[Profile any] struct {
 // Context binds the verified result to the caller's context without introducing transport request objects.
 func (result BrowserResult[Profile]) Context(ctx context.Context) context.Context {
 	return auth.WithPrincipal(ctx, result.Principal)
+}
+
+// IssuedTokens returns the cookie changes committed for this request.
+func (result BrowserResult[Profile]) IssuedTokens() *session.TokenPair {
+	return result.Tokens
+}
+
+// PublicProfile returns the Project's public view for downstream request handlers.
+func (result BrowserResult[Profile]) PublicProfile() Profile {
+	return result.Account.Profile
 }
 
 // NewBrowserAuthentication binds the authoritative session connection, Project account view, and access signer.

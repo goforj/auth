@@ -53,14 +53,14 @@ func TestBrowserAuthenticationStandalone(t *testing.T) {
 	ctx := context.Background()
 	client := gormsession.Client{UserAgent: "browser", IPAddress: "127.0.0.1"}
 	result, err := browser.Authenticate(ctx, access, refresh.Encode(), client)
-	if err != nil || result.UsedRefresh || result.Tokens != nil || result.Account.Profile.Username != "alice" {
+	if err != nil || result.UsedRefresh || result.IssuedTokens() != nil || result.PublicProfile().Username != "alice" {
 		t.Fatalf("access authentication: %v", err)
 	}
 	if principal, ok := auth.FromContext(result.Context(ctx)); !ok || principal.AccountID != 1 || principal.SessionID != row.ID {
 		t.Fatal("result did not bind its verified subject")
 	}
 	result, err = browser.Authenticate(ctx, "expired-access", refresh.Encode(), client)
-	if err != nil || !result.UsedRefresh || result.Tokens == nil || result.Tokens.AccessToken == "" || result.Tokens.RefreshToken != "" {
+	if err != nil || !result.UsedRefresh || result.IssuedTokens() != result.Tokens || result.Tokens == nil || result.Tokens.AccessToken == "" || result.Tokens.RefreshToken != "" {
 		t.Fatalf("nonrotating recovery: %v", err)
 	}
 	rotated, err := browser.Refresh(ctx, refresh.Encode(), client)

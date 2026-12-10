@@ -32,10 +32,7 @@ type Record struct {
 func (Record) TableName() string { return "auth_sessions" }
 
 // Client identifies the browser in the account owner's session list.
-type Client struct {
-	UserAgent string
-	IPAddress string
-}
+type Client = session.Client
 
 // Store applies session transitions on the authoritative database.
 type Store struct {
