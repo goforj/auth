@@ -46,7 +46,7 @@ type NewAccount struct {
 // PrepareLocal validates and hashes before a storage transaction starts.
 // Bcrypt's default cost and display-name fallback preserve existing account behavior.
 func (policy PasswordPolicy) PrepareLocal(input LocalCredentials) (NewAccount, error) {
-	if err := policy.validatePassword(input.Password); err != nil {
+	if err := policy.Validate(input.Password); err != nil {
 		return NewAccount{}, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
@@ -63,8 +63,8 @@ func (policy PasswordPolicy) PrepareLocal(input LocalCredentials) (NewAccount, e
 	}, nil
 }
 
-// validatePassword preserves the legacy rule ordering and Unicode character classification.
-func (policy PasswordPolicy) validatePassword(password string) error {
+// Validate checks the configured character requirements before hashing a new password.
+func (policy PasswordPolicy) Validate(password string) error {
 	reasons := make([]string, 0, 5)
 	if policy.MinLength > 0 && utf8.RuneCountInString(password) < policy.MinLength {
 		reasons = append(reasons, fmt.Sprintf("be at least %d characters", policy.MinLength))
