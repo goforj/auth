@@ -145,8 +145,9 @@ func (browser *BrowserAuthentication[Profile]) account(ctx context.Context, id i
 func (browser *BrowserAuthentication[Profile]) access(ctx context.Context, account BrowserAccount[Profile], row gormsession.Record, encoded string, client gormsession.Client) (BrowserResult[Profile], error) {
 	now := time.Now().UTC()
 	interval := browserActivityInterval
-	if browser.policy.IdleTTL > 0 && browser.policy.IdleTTL/2 < interval {
-		interval = browser.policy.IdleTTL / 2
+	// Coalescing short idle windows can expire a browser whose requests are each less than one idle window apart.
+	if browser.policy.IdleTTL > 0 && browser.policy.IdleTTL <= 2*browserActivityInterval {
+		interval = 0
 	}
 	if activityDue(row.LastSeenAt, now, interval) {
 		at, err := browser.store.Touch(ctx, account.ID, row.ID)

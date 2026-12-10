@@ -15,3 +15,10 @@ When eligibility exceeds the last minted browser expiry, the CAS winner commits 
 Only the CAS winner returns a refresh credential. Protected requests carrying the immediate predecessor can recover access during grace with the captured browser binding. They never receive the old or current refresh credential. Explicit refresh rejects predecessors. The wire format and single canonical refresh cookie remain unchanged.
 
 This ordering protects concurrent responses for the same session and its immediate predecessor. It does not order independent logins or different account sessions sharing a browser. Authorization still reads committed session and account eligibility. Transition failures return no cookies and remain operational errors, including on a valid-access request that needs browser maintenance.
+
+
+## Idle activity
+
+An idle timeout of ten minutes or less records activity on each verified access request. This keeps two requests inside successive short idle windows from expiring the session early. The guarded write checks the current session owner and expiry before it records activity.
+
+Longer windows record access activity at most once every five minutes. With sparse requests, a replica can require a new login up to five minutes earlier than a timer based on the last individual request. The database timestamp determines the cutoff across replicas. The generated App defaults to a two-hour idle timeout. A nonpositive timeout disables idle expiry.
