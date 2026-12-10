@@ -647,7 +647,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +
 diff --git a/internal/forj/project_renderer_auth_module.go b/internal/forj/project_renderer_auth_module.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..f218a086f215c344ab4112a2e6dede164f3e314b
+index 0000000000000000000000000000000000000000..fd9b2d103ce08dd800c3f562213bcbb296972a8b
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_module.go
 @@ -0,0 +1,313 @@
@@ -670,7 +670,7 @@ index 0000000000000000000000000000000000000000..f218a086f215c344ab4112a2e6dede16
 +const privateAuthModule = "github.com/goforj/auth"
 +
 +// privateAuthModuleVersion pins the private integration without requiring an unreleased module lookup.
-+const privateAuthModuleVersion = "v0.0.0-20261210074559-cdc63c2e3e14"
++const privateAuthModuleVersion = "v0.0.0-20261210201255-79df5dd74433"
 +
 +// authModuleBaselineFile preserves the last adopted output so future private revisions can upgrade unchanged files.
 +const authModuleBaselineFile = ".goforj.auth_module.json"
@@ -2314,6 +2314,16 @@ index 23e55bc907749f37002437d01d88251f0baef974..2dbc2c26f6126b32cf90df9c0f2f4737
 +{{- else }}
 @@ -66,0 +72 @@ func (r *ScheduleRegistry) Register(s *schedules.Scheduler) error {
 +{{- end }}
+diff --git a/templates/internal/auth/README.md.tmpl b/templates/internal/auth/README.md.tmpl
+index b06902ba409c59eca1d767be4907ebd33b4b9861..bd93210f0e8514059bef828ab15de2f3cfd6c89b 100644
+--- a/templates/internal/auth/README.md.tmpl
++++ b/templates/internal/auth/README.md.tmpl
+@@ -179,0 +180,5 @@ variables for providers the application will enable:
++{{- if .Render.AuthModule }}
++| GitLab.com | `AUTH_OAUTH_GITLAB_CLIENT_ID`, `AUTH_OAUTH_GITLAB_CLIENT_SECRET` |
++| Discord | `AUTH_OAUTH_DISCORD_CLIENT_ID`, `AUTH_OAUTH_DISCORD_CLIENT_SECRET` |
++| LinkedIn | `AUTH_OAUTH_LINKEDIN_CLIENT_ID`, `AUTH_OAUTH_LINKEDIN_CLIENT_SECRET` |
++{{- end }}
 diff --git a/templates/internal/auth/bindings.go.tmpl b/templates/internal/auth/bindings.go.tmpl
 new file mode 100644
 index 0000000000000000000000000000000000000000..f49f39b3fc2a59a0a6eaeafbc6ba52c21cf7af1c
@@ -3400,7 +3410,7 @@ index 0000000000000000000000000000000000000000..e88ceeb55ff4925eaf2f8b822e94c4a9
 +
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_integration_test.go.tmpl b/templates/internal/auth/oauth_integration_test.go.tmpl
-index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..355e088e8fc0e6672c6807047301040771c417b4 100644
+index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..a0a4771320d98e1f1ae87c073bc4120a8c9ba378 100644
 --- a/templates/internal/auth/oauth_integration_test.go.tmpl
 +++ b/templates/internal/auth/oauth_integration_test.go.tmpl
 @@ -18,0 +19,10 @@ import (
@@ -3450,7 +3460,7 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..355e088e8fc0e6672c68070473010407
 @@ -281 +303 @@ func TestMicrosoftProviderResolveIdentityIntegration(t *testing.T) {
 -	if identity.Subject != "microsoft-sub" || identity.Email != "person@example.com" || !identity.EmailVerified {
 +	if identity.Subject != "microsoft-sub" || identity.Email != "person@example.com" || {{if .Render.AuthModule}}identity.EmailVerified{{else}}!identity.EmailVerified{{end}} {
-@@ -398,0 +421,372 @@ func firstQueryValue(t *testing.T, rawURL, key string) string {
+@@ -398,0 +421,424 @@ func firstQueryValue(t *testing.T, rawURL, key string) string {
 +
 +{{- if .Render.AuthModule }}
 +// TestOAuthModuleDiagnosticsIntegration keeps compatibility wrappers opaque without changing explicit flow encoding.
@@ -3528,6 +3538,58 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..355e088e8fc0e6672c68070473010407
 +	defer response.Body.Close()
 +	if response.StatusCode != http.StatusOK {
 +		t.Fatalf("local HTTP login status=%d", response.StatusCode)
++	}
++}
++
++// TestOAuthModuleProfileProviderHTTPIntegration verifies the stock registry and browser session for each provider.
++func TestOAuthModuleProfileProviderHTTPIntegration(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		profile map[string]any
++	}{
++		{"gitlab", map[string]any{"sub": "42", "preferred_username": "member"}},
++		{"discord", map[string]any{"id": "80351110224678912", "username": "member"}},
++		{"linkedin", map[string]any{"sub": "pairwise-member", "name": "Member"}},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			stub := newOAuthStubServer(t, oauthStubConfig{
++				tokenResponse: map[string]any{"access_token": "fixture-token", "token_type": "Bearer"},
++				userInfo: tc.profile,
++			})
++			prefix := "AUTH_OAUTH_" + strings.ToUpper(tc.name)
++			t.Setenv(prefix+"_CLIENT_ID", "fixture-client")
++			t.Setenv(prefix+"_CLIENT_SECRET", "fixture-secret")
++			t.Setenv(prefix+"_AUTH_URL", stub.URL+"/authorize")
++			t.Setenv(prefix+"_TOKEN_URL", stub.URL+"/token")
++			t.Setenv(prefix+"_USERINFO_URL", stub.URL+"/userinfo")
++			h := newAuthIntegrationHarness(t)
++			h.createUser(t, authIntegrationUserInput{Username: "local", Email: "local@example.test", Password: "Secret-pass", Active: true})
++			server, client := newOAuthHTTPFixture(t, h, false)
++			route := "/api/v1/auth/oauth/" + tc.name
++			complete := func(path string) {
++				t.Helper()
++				start := oauthHTTPGet(t, client, server.URL+route+path, http.StatusFound)
++				target, err := start.Location()
++				if err != nil || target.Query().Get("redirect_uri") != server.URL+route+"/callback" {
++					t.Fatal("incorrect provider callback")
++				}
++				oauthHTTPCallback(t, client, server.URL, tc.name, target.Query().Get("state"), http.StatusSeeOther)
++			}
++			oauthHTTPLocalLogin(t, client, server.URL, "local")
++			complete("/link/start")
++			jar, err := cookiejar.New(nil)
++			if err != nil {
++				t.Fatal(err)
++			}
++			client.Jar = jar
++			oauthHTTPGet(t, client, server.URL+"/api/v1/auth/me", http.StatusUnauthorized)
++			complete("/start")
++			me := oauthHTTPGet(t, client, server.URL+"/api/v1/auth/me", http.StatusOK)
++			var profile struct{ User struct{ Username string } }
++			if err := json.NewDecoder(me.Body).Decode(&profile); err != nil || profile.User.Username != "local" {
++				t.Fatal("provider sign-in did not restore the linked account")
++			}
++		})
 +	}
 +}
 +
@@ -3824,10 +3886,10 @@ index dd6ad80025d2a3c7d2c2fdc6062cd2805e32fd0e..355e088e8fc0e6672c68070473010407
 +}
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_provider.go.tmpl b/templates/internal/auth/oauth_provider.go.tmpl
-index 2dec4be17414ffdfc26543533f582f888edd9979..629881d3ef00be99b5dc1270ee1efac30d5cf923 100644
+index 2dec4be17414ffdfc26543533f582f888edd9979..8e684faffcdef1b90a3f2eb7f9670587d7cbefb3 100644
 --- a/templates/internal/auth/oauth_provider.go.tmpl
 +++ b/templates/internal/auth/oauth_provider.go.tmpl
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,240 @@
 +{{- if .Render.AuthModule }}
 +package auth
 +
@@ -3881,11 +3943,30 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..629881d3ef00be99b5dc1270ee1efac3
 +
 +// NewOAuthProviders creates the stock provider registry with unchanged environment names.
 +func NewOAuthProviders() *OAuthProviders {
-+	providers, err := NewOAuthProvidersWith(NewGitHubProvider(), NewGoogleProvider(), NewMicrosoftProvider(), NewAppleProvider())
++	providers, err := NewOAuthProvidersWith(
++		NewGitHubProvider(), NewGoogleProvider(), NewMicrosoftProvider(), NewAppleProvider(),
++		oauthProviderClient{client: oauth.NewGitLab(profileProviderConfig("GITLAB"))},
++		oauthProviderClient{client: oauth.NewDiscord(profileProviderConfig("DISCORD"))},
++		oauthProviderClient{client: oauth.NewLinkedIn(profileProviderConfig("LINKEDIN"))},
++	)
 +	if err != nil {
 +		panic(err)
 +	}
 +	return providers
++}
++
++// profileProviderConfig reads credentials and endpoints from trusted App configuration.
++func profileProviderConfig(name string) oauth.ProfileConfig {
++	prefix := "AUTH_OAUTH_" + name
++	return oauth.ProfileConfig{
++		ClientConfig: oauth.ClientConfig{
++			ClientID: env.Get(prefix+"_CLIENT_ID", ""),
++			AuthURL:  env.Get(prefix+"_AUTH_URL", ""),
++			TokenURL: env.Get(prefix+"_TOKEN_URL", ""),
++		},
++		ClientSecret: env.Get(prefix+"_CLIENT_SECRET", ""),
++		UserInfoURL:  env.Get(prefix+"_USERINFO_URL", ""),
++	}
 +}
 +
 +// NewOAuthProvidersWith composes typed Project providers without modifying framework-owned adapters.
@@ -4049,7 +4130,7 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..629881d3ef00be99b5dc1270ee1efac3
 +}
 +
 +{{- else }}
-@@ -46,0 +268,10 @@ type OAuthProvider interface {
+@@ -46,0 +287,10 @@ type OAuthProvider interface {
 +{{- if .Render.AuthModule }}
 +// OAuthProviderPolicy records the App's enabled authentication paths and schema cleanup responsibility.
 +type OAuthProviderPolicy struct {
@@ -4060,23 +4141,23 @@ index 2dec4be17414ffdfc26543533f582f888edd9979..629881d3ef00be99b5dc1270ee1efac3
 +}
 +{{- end }}
 +
-@@ -48,0 +280,4 @@ type OAuthProviders struct {
+@@ -48,0 +299,4 @@ type OAuthProviders struct {
 + {{- if .Render.AuthModule }}
 + // Policy keeps provider participation independent of other Apps compiled into the Project.
 + Policy OAuthProviderPolicy
 + {{- end }}
-@@ -63 +298 @@ func NewOAuthProviders() *OAuthProviders {
+@@ -63 +317 @@ func NewOAuthProviders() *OAuthProviders {
 -	return &OAuthProviders{providers: providers}
 +	return &OAuthProviders{providers: providers{{if .Render.AuthModule}}, Policy: OAuthProviderPolicy{Enabled: true, Cleanup: true}{{end}}}
-@@ -67,0 +303,3 @@ func (p *OAuthProviders) ByName(name string) (OAuthProvider, bool) {
+@@ -67,0 +322,3 @@ func (p *OAuthProviders) ByName(name string) (OAuthProvider, bool) {
 + {{- if .Render.AuthModule }}
 + if !p.Policy.Enabled { return nil, false }
 + {{- end }}
-@@ -73,0 +312,3 @@ func (p *OAuthProviders) Names() []string {
+@@ -73,0 +331,3 @@ func (p *OAuthProviders) Names() []string {
 + {{- if .Render.AuthModule }}
 + if !p.Policy.Enabled { return nil }
 + {{- end }}
-@@ -285,0 +527,2 @@ func rsaPublicKeyFromJWK(nRaw, eRaw string) (*rsa.PublicKey, error) {
+@@ -285,0 +546,2 @@ func rsaPublicKeyFromJWK(nRaw, eRaw string) (*rsa.PublicKey, error) {
 +
 +{{- end }}
 diff --git a/templates/internal/auth/oauth_provider_apple.go.tmpl b/templates/internal/auth/oauth_provider_apple.go.tmpl

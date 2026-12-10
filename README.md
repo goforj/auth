@@ -462,7 +462,7 @@ fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
 
 ## Built-in OAuth clients
 
-Choose GitHub, Google, Microsoft, Apple, GitLab.com, Discord, or LinkedIn. Pass its client to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
+Choose GitHub, Google, Microsoft, Apple, GitLab.com, Discord, or LinkedIn. Pass its client to `Begin`. The example prints each authorization host using disposable credentials. [Provider configuration program](examples/provider-clients/main.go) · [Enable a provider in a generated App](docs/generated-projects.md#enable-an-oauth-provider)
 
 <details>
 <summary>Provider configuration examples</summary>

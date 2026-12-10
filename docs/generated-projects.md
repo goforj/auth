@@ -35,6 +35,12 @@ Keep the existing signing key and cookie configuration to preserve browser sessi
 
 Apps that share an auth database designate one schema owner with `auth_schema_owner`. The owner handles migrations, bootstrap, and cleanup. Each App can still choose its own routes and admission policy. Apps sharing browser sessions also need compatible signing keys and cookies. [Shared and independent Apps](../integration/README.md#multi-app-schema-ownership)
 
+## Enable an OAuth provider
+
+With the OAuth component enabled, the private renderer registers GitHub, Google, Microsoft, Apple, GitLab.com, Discord, and LinkedIn. Configure the providers your App offers. For Discord, set `AUTH_OAUTH_DISCORD_CLIENT_ID` and `AUTH_OAUTH_DISCORD_CLIENT_SECRET` and register the callback `<APP_URL>/api/v1/auth/oauth/discord/callback` in the Discord developer portal. Direct the sign-in button to `/api/v1/auth/oauth/discord/start`.
+
+The generated `internal/auth/README.md` lists each provider's environment variables. Existing generated Apps can rerender with the updated private CLI to pick up the new registry. [Standalone provider clients](../README.md#built-in-oauth-clients)
+
 ## Upgrade the module
 
 Select the desired revision with `go get github.com/goforj/auth@<revision>` in the Project. Review its migration inputs, build, and test the Project. The renderer accepts a newer compatible pin within the private v0.0.x series. Its next render preserves your pin, account model, App providers, route edits, and seeded migration history. [Module-only upgrade check](../integration/module-pin.sh) · [Pin preservation check](../integration/owner-pin.sh)
