@@ -22,18 +22,18 @@ After the browser tracking migration, protected requests can extend a browser se
 
 Set `AUTH_MEASURE_REQUESTS=200` for the upgrade run to measure the protected profile route. The test alternates between two local App processes using one SQLite database. It counts queries to the account and session tables from GORM logs. It repeats the requests with the session cache's file path below a regular file, forcing cache I/O to fail. [Measurement script](request-cost.py)
 
-One local run at private module pin `3ab968e` made 200 warm requests per row. The full browser sends both the access and refresh cookies. An access-only client skips the browser expiry check. Latency includes SQL logging and loopback HTTP while other tests were running on the same machine. Use the query counts to compare work and rerun latency measurements on the deployment hardware.
+One local run at private revision `6e7982a` made 200 warm requests per row. The full browser sends both the access and refresh cookies. An access-only client skips the browser expiry check. Latency includes SQL logging and loopback HTTP while other tests were running on the same machine. These measurements use the default two-hour idle window. An idle window of ten minutes or less writes session activity on each authenticated request. Use the query counts to compare work and rerun latency measurements on the deployment hardware.
 
 | Binary | Session cache | Cookies | Reads per request | Writes per request | Median | 95th percentile |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Original | Memory | Access | 0 | 0 | 0.10 ms | 0.18 ms |
-| Original | Memory | Both | 0 | 0 | 0.10 ms | 0.20 ms |
-| Original | Unavailable | Access | 3 | 0 | 4.61 ms | 13.73 ms |
-| Original | Unavailable | Both | 3 | 0 | 0.97 ms | 10.48 ms |
-| Adopted | Memory | Access | 2 | 0 | 3.25 ms | 9.77 ms |
-| Adopted | Memory | Both | 3 | 0 | 4.47 ms | 13.65 ms |
-| Adopted | Unavailable | Access | 2 | 0 | 1.30 ms | 6.96 ms |
-| Adopted | Unavailable | Both | 3 | 0 | 1.44 ms | 6.74 ms |
+| Original | Memory | Access | 0 | 0 | 0.12 ms | 0.16 ms |
+| Original | Memory | Both | 0 | 0 | 0.11 ms | 0.14 ms |
+| Original | Unavailable | Access | 3 | 0 | 0.24 ms | 0.34 ms |
+| Original | Unavailable | Both | 3 | 0 | 0.21 ms | 0.32 ms |
+| Adopted | Memory | Access | 2 | 0 | 0.20 ms | 0.31 ms |
+| Adopted | Memory | Both | 3 | 0 | 0.26 ms | 0.38 ms |
+| Adopted | Unavailable | Access | 2 | 0 | 0.21 ms | 0.30 ms |
+| Adopted | Unavailable | Both | 3 | 0 | 0.27 ms | 0.41 ms |
 
 ## Multi-App schema ownership
 
@@ -87,3 +87,8 @@ The multi-App check uses normal builds and compares every registered auth method
 The database matrix builds the stock App twice per engine, with local auth alone and with OAuth. It runs the generated auth suite, creates and resets an operator account through the binary, completes a verification-required registration over HTTP, and scrapes the login counter. The suites use a temporary SQLite file or disposable MySQL and PostgreSQL containers. The Apple callback check uses a local HTTPS provider fixture and Chromium. [Database matrix](generated-sql.sh) · [Operator and HTTP workflow](operator-workflow.py) · [Cross-site callback](oauth-form-post.cjs)
 
 The starter Project enables the full component set on the default Vue App, shares that database with a React App, and gives the server-rendered App its own database. The check builds all three frontends and binaries and signs in through each visible form. [Starter Project](starter-project.py) · [Browser sign-in](starter-login.cjs)
+
+
+## Request inspection
+
+The adopted server excludes routes with an `auth` path segment from request and response capture, trace replay, and raw URL logging. It uses the matched route pattern to make that decision. Aggregate HTTP and auth metrics continue to work. A Project with its own HTTP server, inspector, or auth namespace must provide the same exclusion there. Never record browser cookies, callback form fields, recovery links, or continuation HTML in a replay store.

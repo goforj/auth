@@ -11,16 +11,10 @@ Authenticate accounts in Go while keeping the user model, migration history, and
 With access to the private repository, run the SQLite example from the checkout.
 
 ```sh
-go run ./examples/browser-session
+go run ./examples/browser-authentication
 ```
 
-The example starts after the application has authenticated account 42. It opens a temporary database and creates a signing key for the demonstration. In an application, use the configured database, an existing migration for `auth_sessions`, and a persistent signing key shared by the instances serving that session. [Complete example](examples/browser-session/main.go)
-
-### Create and authenticate
-
-{{open}}
-
-The browser receives the signed access token and the encoded refresh credential in secure, HTTP-only cookies. On a protected request, `Authenticate` verifies the signature and expiry, reads the current database record, and matches the session's owner. The App checks that the account is eligible and applies its own permissions.
+The example starts after the App has verified account 42. It creates a temporary account table and session schema, authenticates a request to `GET /me`, rotates the credential, and revokes the session. In a deployed App, use the owning database connection and a persistent signing key shared by replicas. [Runnable browser example](examples/browser-authentication/main.go)
 
 ### Authenticate a protected request
 
@@ -35,6 +29,16 @@ Apply the browser tracking migration before enabling refresh recovery. Pass both
 {{middleware}}
 
 This handler receives the typed public profile after a successful authentication. `directClient` reads the peer address from the connection. If the App runs behind a proxy, pass the client resolver that implements its trusted proxy policy. The middleware writes cookie changes before invoking the handler and returns a generic error if the database is unavailable.
+
+## Work with session storage directly
+
+The lower-level store supports Projects that assemble their own credential and eligibility checks. Run `go run ./examples/browser-session` to create, authenticate, rotate, and revoke one session. [Complete storage example](examples/browser-session/main.go)
+
+### Create and authenticate
+
+{{open}}
+
+The browser receives the signed access token and the encoded refresh credential in secure, HTTP-only cookies. On a protected request, `Authenticate` verifies the signature and expiry, reads the current database record, and matches the session's owner. The App checks that the account is eligible and applies its own permissions.
 
 ### Rotate and revoke
 
@@ -102,6 +106,6 @@ The `session` package supports GoForj's existing HS256 access tokens and opaque 
 
 ## Compatibility and development
 
-This private module requires Go 1.25 or later, the minimum supported by the patched text dependency. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The private generator integration and its remaining acceptance checks are tracked in the [feature checklist](docs/feature-parity.md). [Generated-App upgrade test](integration/README.md)
+This private module requires Go 1.25 or later, the minimum supported by the patched text dependency. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The private generator integration and its acceptance checks are tracked in the [feature checklist](docs/feature-parity.md). [Generated-App upgrade test](integration/README.md)
 
 Run `make test`, `make test-integration`, and `make vet`. Regenerate this README with `make generate` after changing the example or its documentation template.
