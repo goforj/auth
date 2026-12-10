@@ -104,6 +104,31 @@ func (browser *BrowserStore) Rotate(ctx context.Context, presented session.Refre
 	return next, expires, nil
 }
 
+// AuthenticateRefresh verifies possession before the App loads a profile or records activity.
+// Only protected-request recovery may accept the immediate predecessor. Explicit refresh must
+// require the current credential and still call Rotate to commit its single-use transition.
+func (browser *BrowserStore) AuthenticateRefresh(ctx context.Context, presented session.RefreshToken, client Client, allowPredecessor bool) (Record, error) {
+	if presented.SessionID() == "" {
+		return Record{}, ErrInactive
+	}
+	db, err := browser.store.open()
+	if err != nil {
+		return Record{}, err
+	}
+	row, err := readBrowserRecord(browser.store.live(ctx, db, presented.SessionID(), time.Now().UTC()))
+	if err != nil {
+		return Record{}, err
+	}
+	if presented.Matches(row.Session.RefreshTokenHash) {
+		return row.Session, nil
+	}
+	if !allowPredecessor {
+		return Record{}, ErrInactive
+	}
+	proof, err := browser.predecessor(row, presented, client, time.Now().UTC())
+	return proof.Record, err
+}
+
 // Recover extends browser continuity only for the current refresh of the already verified account and session.
 // extendServer selects expired-access recovery, which also slides server expiry without a browser rotation.
 // Valid access extends server expiry only together with a necessary browser rotation.
@@ -175,8 +200,13 @@ func (browser *BrowserStore) Recover(ctx context.Context, accountID int64, prese
 
 // active rejects revoked and expired rows before any browser metadata can authorize recovery.
 func (browser *BrowserStore) active(ctx context.Context, db *gorm.DB, accountID int64, id string, now time.Time) (browserRecord, error) {
+	return readBrowserRecord(browser.store.live(ctx, db, id, now).Where("user_id = ?", accountID))
+}
+
+// readBrowserRecord preserves operational errors while treating missing eligible sessions as a denial.
+func readBrowserRecord(query *gorm.DB) (browserRecord, error) {
 	var row browserRecord
-	err := browser.store.live(ctx, db, id, now).Where("user_id = ?", accountID).Take(&row).Error
+	err := query.Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = ErrInactive
 	}

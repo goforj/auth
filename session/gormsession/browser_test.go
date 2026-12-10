@@ -357,3 +357,49 @@ func TestBrowserRotationDuringRead(t *testing.T) {
 		t.Fatalf("in-flight recovery did not preserve winning cookie: %v", err)
 	}
 }
+
+// TestAuthenticateRefreshBeforeActivity permits only a verified current credential or
+// the explicitly allowed immediate predecessor to select the account for a protected request.
+func TestAuthenticateRefreshBeforeActivity(t *testing.T) {
+	ctx := context.Background()
+	_, browser, peer := browserFixture(t, time.Hour)
+	client := gormsession.Client{UserAgent: "verified browser", IPAddress: "127.0.0.1"}
+	record, original, err := browser.Create(ctx, 1, time.Hour, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := peer.AuthenticateRefresh(ctx, original, client, false); err != nil || got.UserID != record.UserID {
+		t.Fatalf("current proof: %v", err)
+	}
+	if _, _, err := browser.Rotate(ctx, original, time.Hour, client); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := peer.AuthenticateRefresh(ctx, original, client, true); err != nil || got.ID != record.ID {
+		t.Fatalf("parallel proof: %v", err)
+	}
+	different, err := session.NewRefreshToken(record.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []struct {
+		token   session.RefreshToken
+		client  gormsession.Client
+		recover bool
+	}{
+		{session.RefreshToken{}, client, true}, {different, client, true}, {original, client, false}, {original, gormsession.Client{}, true},
+	} {
+		if got, err := peer.AuthenticateRefresh(ctx, input.token, input.client, input.recover); !errors.Is(err, gormsession.ErrInactive) || got.UserID != 0 {
+			t.Fatalf("unverified account returned: %v", err)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := browser.AuthenticateRefresh(cancelled, original, client, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation: %v", err)
+	}
+	unavailable := errors.New("storage unavailable")
+	broken := gormsession.NewBrowser(func() (*gorm.DB, error) { return nil, unavailable }, time.Hour)
+	if _, err := broken.AuthenticateRefresh(ctx, original, client, true); !errors.Is(err, unavailable) {
+		t.Fatalf("lost storage error: %v", err)
+	}
+}
