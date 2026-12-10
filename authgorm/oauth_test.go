@@ -849,3 +849,104 @@ func TestOAuthStorageFailuresRemainOperational(t *testing.T) {
 		})
 	}
 }
+
+// TestOAuthTrustedSurfacePreservesPrivilegedServerComposition keeps browser-proof bypass explicit and named.
+func TestOAuthTrustedSurfacePreservesPrivilegedServerComposition(t *testing.T) {
+	db, flows, provider := newOAuthFixture(t)
+	result, err := flows.Trusted().Provision(nil, provider.identity)
+	if err != nil || !result.Created || result.Login.Refresh.Encode() != "" || oauthCount(t, db, "auth_sessions") != 0 {
+		t.Fatalf("trusted provisioning: %v", err)
+	}
+	again, err := flows.Trusted().Provision(nil, provider.identity)
+	if err != nil || again.Created || again.AccountID != result.AccountID {
+		t.Fatalf("trusted existing subject: %v", err)
+	}
+	rows, err := flows.Trusted().AccountIdentities(nil, result.AccountID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("trusted metadata: %v", err)
+	}
+	login, err := flows.Trusted().Authenticate(nil, provider, oauth.Callback{}, "browser", "127.0.0.1")
+	if err != nil || login.AccountID != result.AccountID || login.Login.Refresh.Encode() == "" || oauthCount(t, db, "auth_sessions") != 1 {
+		t.Fatalf("trusted provider session: %v", err)
+	}
+	local := seedOAuthLocal(t, db, 10, "local@example.com", true)
+	if _, err := flows.Trusted().LinkAccount(nil, local.AccountID, provider.identity); !errors.Is(err, authgorm.ErrOAuthAlreadyLinked) {
+		t.Fatalf("trusted subject ownership: %v", err)
+	}
+	provider.identity.Subject = "local-link"
+	linked, err := flows.Trusted().LinkAccount(nil, local.AccountID, provider.identity)
+	if err != nil || linked.UserID != local.AccountID {
+		t.Fatalf("trusted account link: %v", err)
+	}
+	if err := flows.Trusted().UnlinkAccount(nil, local.AccountID, "offline", "local-link"); err != nil {
+		t.Fatal(err)
+	}
+	if err := flows.Trusted().UnlinkAccount(nil, result.AccountID, "offline", "subject"); !errors.Is(err, authgorm.ErrOAuthLastAuthMethod) {
+		t.Fatalf("trusted last method protection: %v", err)
+	}
+	if _, err := flows.Trusted().Provision(nil, oauth.Identity{}); !errors.Is(err, oauth.ErrInvalidIdentity) {
+		t.Fatal("trusted surface accepted missing identity proof")
+	}
+	provider.disabled = true
+	if _, err := flows.Trusted().Authenticate(nil, provider, oauth.Callback{}, "", ""); !errors.Is(err, oauth.ErrDisabled) {
+		t.Fatal("trusted surface enabled disabled provider")
+	}
+}
+
+// TestOAuthBrowserSessionsCommitMetadataAtomically selects browser continuity without changing the default schema contract.
+func TestOAuthBrowserSessionsCommitMetadataAtomically(t *testing.T) {
+	for _, failMetadata := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fail=%v", failMetadata), func(t *testing.T) {
+			db, legacy, provider := newOAuthFixture(t)
+			raw, err := os.ReadFile("migrations/000004_browser_sessions.sqlite.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, statement := range strings.Split(string(raw), ";") {
+				if strings.TrimSpace(statement) != "" {
+					if err := db.Exec(statement).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			flows := legacy.WithBrowserSessions(time.Hour)
+			start := startOAuth(t, flows, provider, nil)
+			target := errors.New("browser metadata write unavailable")
+			if failMetadata {
+				if err := db.Callback().Update().Before("gorm:update").Register("test:oauth_browser_failure", func(tx *gorm.DB) {
+					if tx.Statement.Table == "auth_sessions" {
+						tx.AddError(target)
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				defer db.Callback().Update().Remove("test:oauth_browser_failure")
+			}
+			result, err := flows.Complete(nil, provider, completeOAuthInput(start))
+			if failMetadata {
+				if !errors.Is(err, target) {
+					t.Fatalf("browser write failure: %v", err)
+				}
+				for _, table := range []string{"users", "auth_identities", "auth_sessions"} {
+					if oauthCount(t, db, table) != 0 {
+						t.Fatalf("failed browser metadata left %s writes", table)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row struct {
+				BrowserRefreshExpiresAt *time.Time
+				BrowserRefreshTokenHash string
+			}
+			if err := db.Table("auth_sessions").Where("id = ?", result.Login.Refresh.SessionID()).Take(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.BrowserRefreshExpiresAt == nil || row.BrowserRefreshTokenHash != result.Login.Refresh.Digest() {
+				t.Fatal("OAuth session omitted committed browser lifetime proof")
+			}
+		})
+	}
+}

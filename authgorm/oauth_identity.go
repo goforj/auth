@@ -92,7 +92,7 @@ func (flows *OAuth) Complete(ctx context.Context, provider oauth.Provider, input
 			return nil
 		}
 		var err error
-		result, err = flows.signIn(ctx, tx, identity, input)
+		result, err = flows.resolveIdentity(ctx, tx, identity, input, true)
 		result.RedirectTo = state.RedirectTo
 		return err
 	})
@@ -102,8 +102,8 @@ func (flows *OAuth) Complete(ctx context.Context, provider oauth.Provider, input
 	return result, nil
 }
 
-// signIn keeps eligibility, identity refresh, account admission and session creation in one transaction.
-func (flows *OAuth) signIn(ctx context.Context, tx *gorm.DB, identity oauth.Identity, input OAuthCompleteInput) (OAuthResult, error) {
+// resolveIdentity keeps eligibility, identity refresh, account admission and optional session creation in one transaction.
+func (flows *OAuth) resolveIdentity(ctx context.Context, tx *gorm.DB, identity oauth.Identity, input OAuthCompleteInput, session bool) (OAuthResult, error) {
 	accounts := flows.bind(tx)
 	row, err := readOAuthIdentity(ctx, tx, identity.Provider, identity.Subject, false)
 	var account OAuthAccount
@@ -180,15 +180,17 @@ func (flows *OAuth) signIn(ctx context.Context, tx *gorm.DB, identity oauth.Iden
 			return OAuthResult{}, err
 		}
 	}
+	if !session {
+		return OAuthResult{AccountID: account.ID, Identity: row, Created: created}, nil
+	}
 	if err := accounts.RecordLogin(ctx, account.ID, now); err != nil {
 		return OAuthResult{}, err
 	}
-	store := gormsession.New(func() (*gorm.DB, error) { return tx, nil }, flows.options.SessionIdleTTL)
-	session, refresh, err := store.Create(ctx, account.ID, flows.options.SessionTTL, gormsession.Client{UserAgent: strings.TrimSpace(input.UserAgent), IPAddress: normalizeLoginIP(input.IPAddress)})
+	createdSession, refresh, err := flows.createOAuthSession(ctx, tx, account.ID, gormsession.Client{UserAgent: strings.TrimSpace(input.UserAgent), IPAddress: normalizeLoginIP(input.IPAddress)})
 	if err != nil {
 		return OAuthResult{}, err
 	}
-	return OAuthResult{AccountID: account.ID, Identity: row, Created: created, Login: auth.LoginResult{AccountID: account.ID, Username: account.Username, Refresh: refresh, ExpiresAt: session.ExpiresAt}}, nil
+	return OAuthResult{AccountID: account.ID, Identity: row, Created: created, Login: auth.LoginResult{AccountID: account.ID, Username: account.Username, Refresh: refresh, ExpiresAt: createdSession.ExpiresAt}}, nil
 }
 
 // linkIdentity never transfers an existing subject to another account or auto-links by email.
@@ -258,32 +260,37 @@ func (flows *OAuth) Unlink(ctx context.Context, principal auth.Principal, provid
 		if err != nil {
 			return err
 		}
-		row, err := readOAuthIdentity(ctx, tx, strings.ToLower(strings.TrimSpace(provider)), strings.TrimSpace(subject), true)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrOAuthIdentityNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if row.UserID != account.ID {
-			return ErrOAuthUnauthorized
-		}
-		var count int64
-		if err := tx.Model(&OAuthIdentity{}).Where("user_id = ?", account.ID).Count(&count).Error; err != nil {
-			return err
-		}
-		if count <= 1 && !account.HasLocalPassword {
-			return ErrOAuthLastAuthMethod
-		}
-		result := tx.Where("id = ? AND user_id = ?", row.ID, account.ID).Delete(&OAuthIdentity{})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrOAuthIdentityNotFound
-		}
-		return nil
+		return unlinkOAuthIdentity(ctx, tx, account, provider, subject)
 	})
+}
+
+// unlinkOAuthIdentity requires the caller to hold the owning account write lock.
+func unlinkOAuthIdentity(ctx context.Context, tx *gorm.DB, account OAuthAccount, provider, subject string) error {
+	row, err := readOAuthIdentity(ctx, tx, strings.ToLower(strings.TrimSpace(provider)), strings.TrimSpace(subject), true)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrOAuthIdentityNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if row.UserID != account.ID {
+		return ErrOAuthUnauthorized
+	}
+	var count int64
+	if err := tx.Model(&OAuthIdentity{}).Where("user_id = ?", account.ID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count <= 1 && !account.HasLocalPassword {
+		return ErrOAuthLastAuthMethod
+	}
+	result := tx.Where("id = ? AND user_id = ?", row.ID, account.ID).Delete(&OAuthIdentity{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrOAuthIdentityNotFound
+	}
+	return nil
 }
 
 // readOAuthIdentity optionally performs a current locking read after the owning account lock is acquired.

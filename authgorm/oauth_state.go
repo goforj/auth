@@ -53,9 +53,10 @@ type OAuthOptions struct {
 // OAuth owns persistent provider state, explicit identity linking and atomic provider sign-in.
 // It never runs migrations or makes provider calls while holding a database transaction.
 type OAuth struct {
-	open    func() (*gorm.DB, error)
-	bind    func(*gorm.DB) OAuthAccounts
-	options OAuthOptions
+	browserSessions bool
+	open            func() (*gorm.DB, error)
+	bind            func(*gorm.DB) OAuthAccounts
+	options         OAuthOptions
 }
 
 // NewOAuth binds account operations and trusted App callback configuration without opening storage.
