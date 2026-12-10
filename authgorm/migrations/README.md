@@ -17,3 +17,9 @@ Bind `DefaultGrantAccounts` for the stock `users` schema. A custom `GrantAccount
 Use `ReplacePassword` for trusted operator resets. Use `ResetPassword` for a delivered grant. Both revoke every session and invalidate outstanding reset grants. `ChangePassword` verifies the current credential and keeps only the caller's owned active session. Profile writes must use `ChangeEmail` or call `ChangeEmailTx` inside their own transaction. Direct email or password column updates bypass the multi-row invalidation guarantee.
 
 Requests commit grants before calling `GrantDelivery`. Delivery failure leaves the committed grant usable and appears only in `GrantRequestResult.DeliveryError` for private reporting. Return the same public accepted response for missing, inactive, throttled, delivered, and delivery-failed reset requests. Keep infrastructure errors private. `ExposeTokens` defaults to false and is an explicit local development setting. A throttled request leaves the previous grant untouched. An accepted resend invalidates the previous grant before delivery.
+
+## MySQL session timestamp precision
+
+The stock MySQL session table records whole seconds. An App with a 500 ms idle timeout can therefore reject an active session. Apply `000003_session_precision.mysql.sql` before enabling database-backed activity checks that require fractional seconds. The migration widens the existing timestamp columns to microsecond precision and preserves session IDs, refresh digests, indexes, and foreign keys. SQLite and PostgreSQL already record fractional seconds.
+
+The previous binary can use the widened columns during a code rollback. Applying the separate MySQL down script discards fractional precision, so use it only for an intentional schema rollback. Schedule the table alteration according to the size of the Project's session table.

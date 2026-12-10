@@ -82,6 +82,9 @@ func TestSQLSessions(t *testing.T) {
 			t.Run("expiry", func(t *testing.T) { checkExpiry(t, db, first, other) })
 			t.Run("timestamps", func(t *testing.T) { checkTimestamps(t, db, first, other, backend.precision) })
 			t.Run("repeated-renewal", func(t *testing.T) { checkRepeatedRenewal(t, first, other) })
+			if backend.name == "mysql" {
+				t.Run("precision migration", func(t *testing.T) { checkPrecisionMigration(t, db, first, other) })
+			}
 		})
 	}
 }
@@ -300,5 +303,38 @@ func checkTime(t *testing.T, got, want time.Time, precision time.Duration) {
 	}
 	if delta >= precision {
 		t.Errorf("timestamp got %s, want %s within %s", got, want, precision)
+	}
+}
+
+// checkPrecisionMigration proves that widening MySQL timestamps preserves a legacy refresh credential.
+func checkPrecisionMigration(t *testing.T, db *gorm.DB, first, other *gormsession.Store) {
+	t.Helper()
+	ctx := context.Background()
+	row, token, err := first.Create(ctx, 42, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{".sql", ".down.sql"} {
+		statement, err := os.ReadFile("../../authgorm/migrations/000003_session_precision.mysql" + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec(string(statement)).Error; err != nil {
+			t.Fatal(err)
+		}
+		seen, err := other.Active(ctx, row.ID)
+		if err != nil || seen.UserID != row.UserID || !token.Matches(seen.RefreshTokenHash) {
+			t.Fatalf("legacy session lost across migration %s: %v", suffix, err)
+		}
+		if suffix == ".sql" {
+			activity := time.Now().UTC().Truncate(time.Second).Add(123456 * time.Microsecond)
+			if err := db.Model(&row).Update("last_seen_at", activity).Error; err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := first.Active(ctx, row.ID)
+			if err != nil || reloaded.LastSeenAt == nil || !reloaded.LastSeenAt.Equal(activity) {
+				t.Fatalf("microsecond activity lost: %v, error = %v", reloaded.LastSeenAt, err)
+			}
+		}
 	}
 }

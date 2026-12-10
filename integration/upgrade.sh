@@ -58,6 +58,7 @@ go mod edit -replace="github.com/goforj/auth=$auth_dir"
 "$trial_dir/forj-private" build
 go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/session/gormsession
 go test -tags=integration,sqlite ./internal/auth -count=1
+python3 "$auth_dir/integration/customized-project.py" "$PWD" "$trial_dir/forj-private"
 node "$auth_dir/integration/browser.cjs" "$PWD" "$trial_dir/original" "$PWD/bin/app"
 if [ -n "${AUTH_MEASURE_REQUESTS:-}" ]; then
   python3 "$auth_dir/integration/request-cost.py" "$PWD" "$trial_dir/original" "$PWD/bin/app" --requests "$AUTH_MEASURE_REQUESTS"
