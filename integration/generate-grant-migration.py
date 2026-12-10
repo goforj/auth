@@ -17,6 +17,10 @@ specifications = (
     ("000002_oauth_bindings", "2026_12_10_000002_auth_oauth_bindings.go", "AuthOAuthBindings", [
         ("auth_oauth_states", "link_session_id"), ("auth_oauth_states", "callback_uri"), ("auth_oauth_states", "app_id"), ("auth_oauth_states", "browser_binding_hash")]),
     ("000003_session_precision", "2026_12_10_000003_auth_session_precision.go", "AuthSessionPrecision", []),
+    ("000004_browser_sessions", "2026_12_10_000004_auth_browser_sessions.go", "AuthBrowserSessions", [
+        ("auth_sessions", "previous_refresh_ip_address"), ("auth_sessions", "previous_refresh_user_agent"),
+        ("auth_sessions", "previous_refresh_valid_until"), ("auth_sessions", "previous_refresh_token_hash"),
+        ("auth_sessions", "browser_refresh_token_hash"), ("auth_sessions", "browser_refresh_expires_at")]),
 )
 for input_name, output_name, type_name, removed_columns in specifications:
     target = args.framework / "templates/migrations/builtin" / output_name
@@ -38,6 +42,8 @@ for input_name, output_name, type_name, removed_columns in specifications:
         for statement in sql.split(";"):
             if statement.strip():
                 lines.append(f"s.SQL({json.dumps(statement.strip())})")
+    if type_name == "AuthSessionPrecision":
+        lines.extend(["default:", 's.SQL("SELECT 1")'])
     lines.extend([
         "}", "}",
         "// Down restores the prior column layout for an explicitly requested schema rollback.",
@@ -49,7 +55,7 @@ for input_name, output_name, type_name, removed_columns in specifications:
     if down.exists():
         lines.append('if s.Dialect() == "mysql" {')
         lines.append(f"s.SQL({json.dumps(down.read_text().strip().rstrip(';'))})")
-        lines.append("}")
+        lines.extend(["} else {", 's.SQL("SELECT 1")', "}"])
     lines.append("}")
     formatted = subprocess.run(["gofmt"], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout
     if args.check:

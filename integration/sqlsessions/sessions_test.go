@@ -85,6 +85,7 @@ func TestSQLSessions(t *testing.T) {
 			if backend.name == "mysql" {
 				t.Run("precision migration", func(t *testing.T) { checkPrecisionMigration(t, db, first, other) })
 			}
+			t.Run("browser migration and rotation", func(t *testing.T) { checkBrowserMigration(t, backend.name, db, otherDB, first) })
 		})
 	}
 }
@@ -336,5 +337,92 @@ func checkPrecisionMigration(t *testing.T, db *gorm.DB, first, other *gormsessio
 				t.Fatalf("microsecond activity lost: %v, error = %v", reloaded.LastSeenAt, err)
 			}
 		}
+	}
+}
+
+// checkBrowserMigration retains the original browser credential through a real DDL upgrade
+// and races the same request across two server-backed connection pools.
+func checkBrowserMigration(t *testing.T, dialect string, db, peer *gorm.DB, legacy *gormsession.Store) {
+	t.Helper()
+	ctx := context.Background()
+	client := gormsession.Client{UserAgent: "browser", IPAddress: "127.0.0.1"}
+	row, original, err := legacy.Create(ctx, 42, time.Hour, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dialect == "mysql" {
+		sql, err := os.ReadFile("../../authgorm/migrations/000003_session_precision.mysql.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec(string(sql)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sql, err := os.ReadFile("../../authgorm/migrations/000004_browser_sessions." + dialect + ".sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range strings.Split(string(sql), ";") {
+		if strings.TrimSpace(statement) != "" {
+			if err := db.Exec(statement).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first := gormsession.NewBrowser(func() (*gorm.DB, error) { return db, nil }, time.Minute)
+	second := gormsession.NewBrowser(func() (*gorm.DB, error) { return peer, nil }, time.Minute)
+	type attempt struct {
+		recovery gormsession.BrowserRecovery
+		err      error
+	}
+	results := make(chan attempt, 2)
+	start := make(chan struct{})
+	for _, store := range []*gormsession.BrowserStore{first, second} {
+		go func(store *gormsession.BrowserStore) {
+			<-start
+			recovery, err := store.Recover(ctx, 42, original, time.Hour, client, false)
+			results <- attempt{recovery, err}
+		}(store)
+	}
+	close(start)
+	var winner session.RefreshToken
+	predecessors := 0
+	for i := 0; i < 2; i++ {
+		outcome := <-results
+		if outcome.err != nil || outcome.recovery.Record.ID != row.ID {
+			t.Fatalf("recover migrated session: %v", outcome.err)
+		}
+		if outcome.recovery.Predecessor {
+			predecessors++
+			if outcome.recovery.Refresh.SessionID() != "" {
+				t.Fatal("predecessor wrote a refresh cookie")
+			}
+		} else {
+			winner = outcome.recovery.Refresh
+		}
+	}
+	if predecessors != 1 || winner.SessionID() != row.ID || winner.Digest() == original.Digest() {
+		t.Fatal("migration did not produce one committed successor")
+	}
+	if _, _, err := first.Rotate(ctx, original, time.Hour, client); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("explicit refresh accepted stale credential: %v", err)
+	}
+	otherClient := gormsession.Client{UserAgent: "different", IPAddress: client.IPAddress}
+	if _, err := second.Recover(ctx, 42, original, time.Hour, otherClient, true); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("different client reused grace: %v", err)
+	}
+	next, _, err := second.Rotate(ctx, winner, time.Hour, client)
+	if err != nil || next.SessionID() != row.ID {
+		t.Fatalf("peer did not rotate committed successor: %v", err)
+	}
+	if _, err := first.Recover(ctx, 42, original, time.Hour, client, true); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("older predecessor admitted: %v", err)
+	}
+	if err := legacy.Revoke(ctx, 42, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.Recover(ctx, 42, next, time.Hour, client, true); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("revocation lost across pools: %v", err)
 	}
 }

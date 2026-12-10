@@ -80,6 +80,8 @@ async function main() {
         assert.ok(original.some(cookie => cookie.name === name && cookie.httpOnly), "missing HttpOnly cookie " + name)
       }
     })
+    // Apply the Project's forward migrations while the old process is stopped.
+    assert.equal(spawnSync(upgraded, ["migrate"], {cwd: project, env, stdio: "ignore"}).status, 0, "adopted migrations")
     const otherPort = await freePort()
     await serve(upgraded, project, env, port, async base => {
       await serve(upgraded, project, env, otherPort, async otherBase => {

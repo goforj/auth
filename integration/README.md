@@ -12,17 +12,59 @@ The private renderer keeps legacy auth when `render.auth_module` is absent. Set 
 
 With private repository read access, run `AUTH_VERIFY_MODULE_PINS=1 ./integration/upgrade.sh /path/to/goforj` to also build the same generated sources against two remote module pins. The test creates a stock account with each binary and checks that the newer module restores username and email trimming. It checks every Go source file before and after both builds. [Module pin test](module-pin.sh)
 
-Protected-request recovery extends the server session and writes only the access cookie. Explicit refresh rotates the secret and updates the browser refresh cookie's expiry. This lets the browser receive a delayed recovery response after explicit refresh and keep its new refresh cookie. Each instance retains a bounded, two-second proof of its own last rotation for in-flight protected requests. A request arriving at another instance with a previous refresh cookie must retry with the current browser credential. All participating instances should use the updated adapter before relying on cross-instance revocation.
+After the browser tracking migration, protected requests can extend a browser session past its original cookie expiry. If an extension requires a fresh cookie, one database update selects the request allowed to send it. An immediately preceding credential, bound to the same browser and address, can recover access on any replica for two seconds. That response carries no refresh cookie. Explicit refresh still requires the current credential. Drain legacy writers and in-flight responses when enabling the new behavior. [Migration and rollout](../authgorm/migrations/browser-sessions.md) · [Two-replica starter test](browser-sliding.cjs)
 
 ## Protected request cost
 
 Set `AUTH_MEASURE_REQUESTS=200` for the upgrade run to measure the protected profile route. The test alternates between two local App processes using one SQLite database. It counts queries to the account and session tables from GORM logs. It repeats the requests with the session cache's file path below a regular file, forcing cache I/O to fail. [Measurement script](request-cost.py)
 
-One local run of the original App and the adopted App at module pin `9dba9cd` measured the following warm requests. Latencies include SQL logging and loopback HTTP. The SQL counts describe the cost of checking current eligibility on every request.
+One local run at private module pin `3ab968e` made 200 warm requests per row. The full browser sends both the access and refresh cookies. An access-only client skips the browser expiry check. Latency includes SQL logging and loopback HTTP while other tests were running on the same machine. Use the query counts to compare work and rerun latency measurements on the deployment hardware.
 
-| Binary | Session cache | Reads per request | Writes per request | Median | 95th percentile |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Original | Memory | 0 | 0 | 0.28 ms | 2.49 ms |
-| Original | Unavailable | 3 | 0 | 0.21 ms | 0.29 ms |
-| Adopted | Memory | 2 | 0 | 0.48 ms | 2.10 ms |
-| Adopted | Unavailable | 2 | 0 | 0.19 ms | 0.28 ms |
+| Binary | Session cache | Cookies | Reads per request | Writes per request | Median | 95th percentile |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Original | Memory | Access | 0 | 0 | 0.10 ms | 0.18 ms |
+| Original | Memory | Both | 0 | 0 | 0.10 ms | 0.20 ms |
+| Original | Unavailable | Access | 3 | 0 | 4.61 ms | 13.73 ms |
+| Original | Unavailable | Both | 3 | 0 | 0.97 ms | 10.48 ms |
+| Adopted | Memory | Access | 2 | 0 | 3.25 ms | 9.77 ms |
+| Adopted | Memory | Both | 3 | 0 | 4.47 ms | 13.65 ms |
+| Adopted | Unavailable | Access | 2 | 0 | 1.30 ms | 6.96 ms |
+| Adopted | Unavailable | Both | 3 | 0 | 1.44 ms | 6.74 ms |
+
+## Multi-App schema ownership
+
+With module-based auth enabled, `auth_schema_owner` names the App responsible for one physical auth schema. The setting controls migration seeding, automatic bootstrap, and cleanup registration. Omitted values select `app`, preserving the default App's existing `migrations/app/default` stream. An independent App selects itself. The named owner must enable auth and a database, and its own ownership setting must resolve to itself.
+
+Set these ownership fields within the Project's existing `.goforj.yml`, retaining its component selections:
+
+```yaml
+render:
+  auth_module: true
+  auth_schema_owner: app
+apps:
+  dashboard:
+    auth_schema_owner: app
+  staff:
+    auth_schema_owner: staff
+```
+
+Here `app` and `dashboard` share the `app` migration stream. The independent `staff` schema receives the same stable original IDs and the module's forward migrations under `migrations/staff/default`. Existing migration files remain Project-owned across renders. Changing ownership after applying migrations requires an explicit plan for the existing streams and databases.
+
+Each App owns its `auth.go` provider under `app` or `app/<name>`. Its `bindings.AllowSignup` value controls public admission independently of schema ownership. Setting it to `false` closes public registration while retaining trusted operator provisioning. Enable the scheduler component in an owner that should run automatic cleanup.
+
+Select each App's database through its existing environment overrides, such as `STAFF_DB_SQLITE_DATABASE`. Choose signing keys, cookie scope, and cache prefixes deliberately. Apps sharing browser login need compatible keys, cookies, and session storage. An isolated App uses separate storage and its own signing key and cache prefix. Each App's `oauth` component controls its own provider and route policy. The schema owner cleans OAuth state when any consumer of that schema enables OAuth.
+
+Run the generated entry-point check against the private framework checkout. Wire must be on `PATH`, and Go needs read access to the pinned private auth module:
+
+```sh
+./integration/multi-app.sh /path/to/goforj-auth-integration
+```
+
+The check first builds and uses a single-App Project, then adds named Apps and builds four binaries. The existing App provider and Project user source must remain unchanged. It verifies shared and independent databases, one cleanup registration per owner, automatic bootstrap ownership, independent signup policy, dashboard-only OAuth routes, and a non-auth App. It also checks a shared browser cookie across App processes, rejection by the isolated App, fresh migrations, forward migration of pending legacy grants, preserved sessions, and repeated migration execution. App route edits and seeded migration bytes must survive rerender.
+
+The typed forward migration seeds snapshot the module's SQL inputs. Regenerate them after changing those inputs, then verify a second pass:
+
+```sh
+./integration/generate-grant-migration.py /path/to/goforj-auth-integration
+./integration/generate-grant-migration.py /path/to/goforj-auth-integration --check
+```

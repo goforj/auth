@@ -26,7 +26,7 @@ def serve(stack, project, binary, env, log):
     port = free_port()
     process = subprocess.Popen(
         [binary, "http:serve", "--host", "127.0.0.1", "--port", str(port)],
-        cwd=project, env=env, stdout=log, stderr=log,
+        cwd=project, env=dict(env, METRICS_PORT=str(free_port()), LIGHTHOUSE_ENABLED="false", LIGHTHOUSE_INSPECT_ENABLED="false"), stdout=log, stderr=log,
     )
 
     def stop():
@@ -56,7 +56,7 @@ def serve(stack, project, binary, env, log):
     raise RuntimeError("generated App health check timed out")
 
 
-def measure(project, binary, mode, requests):
+def measure(project, binary, mode, requests, cookie_names):
     with tempfile.TemporaryDirectory(prefix="auth-request-cost-") as tmp, ExitStack() as stack:
         root = Path(tmp)
         # The file driver will get ENOTDIR on cache IO in the unavailable case.
@@ -83,14 +83,16 @@ def measure(project, binary, mode, requests):
         for name, value in login.getheaders():
             if name.lower() == "set-cookie":
                 cookies.load(value)
-        headers = {"Cookie": "auth_access=" + cookies["auth_access"].value}
-
         def profile(app):
-            app.request("GET", "/api/v1/auth/me", headers=headers)
+            header = "; ".join(f"{name}={cookies[name].value}" for name in cookie_names)
+            app.request("GET", "/api/v1/auth/me", headers={"Cookie": header})
             response = app.getresponse()
             response.read()
             if response.status != 200:
                 raise RuntimeError(f"profile returned {response.status}")
+            for name, value in response.getheaders():
+                if name.lower() == "set-cookie":
+                    cookies.load(value)
 
         for app in apps:
             profile(app)
@@ -121,13 +123,14 @@ def main():
     if args.requests < 2:
         parser.error("use at least two requests to exercise both instances")
     print(f"Two processes, {args.requests} successful warm requests per combination")
-    print("version  cache         reads/req writes/req p50_ms p95_ms")
+    print("version  cache        credentials  reads/req writes/req p50_ms p95_ms")
     for version, binary in (("legacy", args.legacy), ("upgraded", args.upgraded)):
         for driver, label in (("memory", "memory"), ("file", "unavailable")):
-            reads, writes, median, tail = measure(args.project.resolve(), binary.resolve(), driver, args.requests)
-            print(f"{version:8} {label:12} {reads:9.2f} {writes:10.2f} {median:6.2f} {tail:6.2f}")
-            if version == "upgraded" and reads == 0:
-                raise RuntimeError("expected SQL logs for protected requests")
+            for kind, names in (("access", ["auth_access"]), ("both", ["auth_access", "auth_refresh"])):
+                reads, writes, median, tail = measure(args.project.resolve(), binary.resolve(), driver, args.requests, names)
+                print(f"{version:8} {label:12} {kind:12} {reads:9.2f} {writes:10.2f} {median:6.2f} {tail:6.2f}")
+                if version == "upgraded" and reads == 0:
+                    raise RuntimeError("expected SQL logs for protected requests")
 
 
 if __name__ == "__main__":

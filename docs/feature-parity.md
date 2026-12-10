@@ -12,6 +12,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [x] Resolve session and account eligibility from committed SQLite data. Fail closed on database errors, sustain short idle timeouts, revoke and list by account, and clean up expired sessions. [Store management tests](../session/gormsession/management_test.go) · [Generated App suite](../integration/upgrade.sh)
 - [x] Measure protected route reads and latency with two Apps and with cache I/O failing. [Results](../integration/README.md#protected-request-cost)
 - [x] Verify rotation, renewal, revocation, expiry, and timestamp precision using the generated session schema on MySQL and PostgreSQL. [SQL conformance tests](../integration/sqlsessions/sessions_test.go)
+- [x] Keep the React starter auth client signed in across replicas beyond its original cookie lifetime and keep delayed responses from undoing a rotation. Exercise the browser tracking migration and cross-pool recovery on PostgreSQL and MySQL. [Chromium check](../integration/browser-sliding.cjs) · [SQL conformance](../integration/sqlsessions/sessions_test.go)
 - [ ] Move the remaining generated browser recovery and activity policy into the versioned service, including cookie updates, idle activity persistence, and request principal binding.
 
 ## Account flows
@@ -19,7 +20,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [x] Authenticate stock and custom accounts through the same transaction contract. Cover legacy password hashes, account lockout, identifier and IP throttling, inactive accounts, and session issuance. [Login tests](../authgorm/login_test.go)
 - [ ] Exercise local login, enrollment, and verification policy through the adopted App's normal HTTP and CLI entry points across all supported databases.
 - [x] Enroll a member with a required organization through an App-owned invitation. A failed insert rolls back the claim and concurrent claims create one member. [Enrollment tests](../authgorm/enrollment_test.go)
-- [ ] Wire the stock and invitation enrollment paths into Apps. Disable public signup for local and first-time provider enrollment when configured and preserve existing accounts' sign-in.
+- [x] Run the stock and invitation paths through generated Apps. The custom members App requires an organization, disables public local and first-time provider signup, and accepts a linked provider for an existing account. [Custom members fixture](../integration/custom-members.py)
 - [x] Change and reset passwords in the module, including operator resets. Consume a reset grant, replace the credential, invalidate outstanding grants, and revoke sessions atomically. Test a login concurrent with a reset. [Grant tests](../authgorm/grants_test.go) · [Login and reset tests](../authgorm/login_test.go)
 - [x] Issue, resend, and claim address-bound verification grants. Change a recovery address atomically using a Project-bound transaction. [Custom account and rollback tests](../authgorm/grants_custom_test.go)
 - [x] Deliver committed grants through the Project's delivery implementation. A throttled resend preserves the usable grant. [Grant delivery tests](../authgorm/grants_test.go)
@@ -36,5 +37,6 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [ ] Adopt a stock legacy Project explicitly. Preserve edited and unknown-baseline files. Record forward migration inputs, grant invalidation rules, deployment order, and rollback compatibility.
 - [x] Change only the remote module pin and observe corrected account creation behavior with identical generated Go source. [Module pin test](../integration/module-pin.sh)
 - [x] Rerender a customized stock Project twice, preserve its model, applied migration sources, branded reset message, and local module replacement, then build and enroll with the Project's organization column. [Customization test](../integration/customized-project.py)
+- [x] Add named Apps to a running single-App Project. Verify shared and independent sessions, schema ownership, the selected named database, bootstrap, and per-App OAuth and signup policy with four compiled binaries. [Multi-App test](../integration/multi-app.sh)
 - [ ] Validate baseline and OAuth-enabled compositions on each supported database. Exercise the largest supported multi-App composition against shared and independent databases with explicit migration ownership.
 - [ ] Complete independent API, storage, security, and adoption reviews and close their correctness findings. Run the module suites, generated Project suites, executable examples, and CI against the final revision.
