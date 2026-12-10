@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/goforj/auth/session"
 )
 
 // Cookies configures the host, path, and names shared by an App's browser endpoints.
@@ -19,18 +21,7 @@ type Cookies struct {
 
 // SessionTokens carries the cookie values produced by a successful session transition.
 // An empty RefreshToken preserves the browser's current refresh credential.
-type SessionTokens struct {
-	AccessToken      string `json:"-"`
-	RefreshToken     string `json:"-"`
-	AccessExpiresAt  time.Time
-	RefreshExpiresAt time.Time
-}
-
-// String keeps bearer credentials out of diagnostic output.
-func (SessionTokens) String() string { return "[redacted browser credentials]" }
-
-// GoString keeps bearer credentials out of Go-syntax diagnostic output.
-func (v SessionTokens) GoString() string { return v.String() }
+type SessionTokens = session.TokenPair
 
 // Write sends the issued access cookie and any committed refresh successor.
 // A protected recovery using the previous credential must leave RefreshToken empty.

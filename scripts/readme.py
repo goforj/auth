@@ -7,6 +7,7 @@ root = Path(__file__).resolve().parents[1]
 page = (root / "docs/README.md.tmpl").read_text()
 for example, section, end in (
     ("browser-session", "open", "rotate"),
+    ("browser-authentication", "protected", "end"),
     ("browser-session", "rotate", "end"),
     ("invited-member", "enroll", "end"),
 ):

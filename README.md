@@ -39,6 +39,23 @@ fmt.Println("Signed in as account", active.UserID)
 
 The browser receives the signed access token and the encoded refresh credential in secure, HTTP-only cookies. On a protected request, `Authenticate` verifies the signature and expiry, reads the current database record, and matches the session's owner. The App checks that the account is eligible and applies its own permissions.
 
+### Authenticate a protected request
+
+```go
+browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, authgorm.BrowserPolicy{AccessTTL: time.Minute, SessionTTL: 24 * time.Hour, IdleTTL: 30 * time.Minute})
+verified, err := browser.Authenticate(ctx, access, refresh.Encode(), client)
+if err != nil {
+	return err
+}
+principal, _ := auth.FromContext(verified.Context(ctx))
+fmt.Println("Signed in as account", principal.AccountID)
+// Signed in as account 42
+```
+
+Pass the resulting context to downstream handlers. Your App can load permissions using the principal's account ID. For a renamed table or a custom profile, implement `authgorm.BrowserAccounts[Profile]` using your own account model. The binding reads eligibility and performs targeted activity updates.
+
+Apply the browser tracking migration before enabling refresh recovery. Pass both cookie values to `Authenticate`. When `verified.Tokens` is present, pass it to `authweb.Cookies.Write` to update the browser. The explicit refresh endpoint uses `browser.Refresh`. [Complete browser example](examples/browser-authentication/main.go) · [Browser session migration](authgorm/migrations/browser-sessions.md)
+
 ### Rotate and revoke
 
 ```go
@@ -96,6 +113,7 @@ The optional `oauth` package includes GitHub, Google, Microsoft, and Apple clien
 
 | Category | Functions |
 | --- | --- |
+| Authenticate a protected request | [NewBrowserAuthentication, Authenticate, Context, FromContext](#authenticate-a-protected-request) |
 | Open and use a session | [New, Create, Sign, Authenticate, Active](#create-and-authenticate) |
 | Enroll a local account | [NewEnrollment, CreateLocal, CreateAccount](#enroll-a-member-with-a-custom-schema) |
 | Authenticate a local account | [NewLocalAuthentication, Authenticate, FromContext](#authenticate-an-account) |
@@ -112,6 +130,6 @@ The `session` package supports GoForj's existing HS256 access tokens and opaque 
 
 ## Compatibility and development
 
-This private module targets Go 1.21 or later. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The private generator integration and its remaining acceptance checks are tracked in the [feature checklist](docs/feature-parity.md). [Generated-App upgrade test](integration/README.md)
+This private module requires Go 1.25 or later, the minimum supported by the patched text dependency. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The private generator integration and its remaining acceptance checks are tracked in the [feature checklist](docs/feature-parity.md). [Generated-App upgrade test](integration/README.md)
 
 Run `make test`, `make test-integration`, and `make vet`. Regenerate this README with `make generate` after changing the example or its documentation template.
