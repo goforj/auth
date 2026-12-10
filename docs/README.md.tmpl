@@ -2,7 +2,7 @@
 
 # Auth
 
-Give a Go application revocable browser sessions while keeping its own account model and migrations. The session store uses the application's GORM connection. A refresh token can rotate once, including when two App processes receive it at the same time.
+Authenticate accounts in Go while keeping the user model, migration history, and authorization rules in your application. The module handles passwords, recovery grants, provider identities, and revocable browser sessions. Its GORM adapters use the application's database connection.
 
 [![Tests](https://github.com/goforj/auth/actions/workflows/test.yml/badge.svg)](https://github.com/goforj/auth/actions/workflows/test.yml)
 
@@ -36,12 +36,31 @@ An invitation can determine a required organization ID. Pass a creation function
 
 The stock `users` table uses `authgorm.CreateAccount` as the creation function. Run the custom example with `go run ./examples/invited-member`. [Complete invitation example](examples/invited-member/main.go)
 
+## Authenticate an account
+
+`authgorm.NewLocalAuthentication` takes a connection function, an account binding, and an `auth.LoginPolicy`. Use `authgorm.DefaultLocalAccounts` for the stock user schema. For a different schema, bind `authgorm.LocalAccounts` to the database handle supplied for that operation. A successful password check creates the session and updates the account in one transaction. The account adapter updates only the relevant authentication columns. [Authentication implementation](authgorm/login.go) · [Account binding](authgorm/login_accounts.go)
+
+A protected handler can read an `auth.Principal` from the request context after authentication middleware has verified the session and account. The principal carries the account ID and session ID. Load the application's organization, roles, or permissions using that ID. [Request principal](principal.go)
+
+## Serve password recovery
+
+`authgorm.NewGrants` binds the account adapter, password policy, and the application's mail delivery. Reset requests have the same public success response for an unknown login, an accepted request, or a delivery failure. The delivery callback runs after the database commit. A valid reset replaces the password and revokes outstanding sessions in one transaction. [Recovery operations](authgorm/grants.go) · [Migration inputs and deployment order](authgorm/migrations/README.md)
+
+Mount `authweb.RequestPasswordReset`, `authweb.ConfirmPasswordReset`, and `authweb.ConfirmEmail` independently. Pass a GoForj web context or call `authweb.JSON(w, r)` in a standard HTTP handler. Supply the request's trusted client address, a function to clear cookies after a successful reset, and the public profile your application returns after verification. Keep operational errors in application logs. Enable `GrantOptions.ExposeTokens` only for an explicitly configured local development workflow. [HTTP handlers](authweb/recovery.go)
+
+## Sign in with a provider
+
+The optional `oauth` package includes GitHub, Google, Microsoft, and Apple clients. A Project can supply another implementation of `oauth.Provider`. The GORM integration claims a browser-bound state before it exchanges the authorization code. A verified identity is keyed by provider and subject. An email collision requires an explicit link from an authenticated session. [Provider contract](oauth/provider.go) · [OAuth tests](authgorm/oauth_test.go)
+
 ## API index
 
 | Category | Functions |
 | --- | --- |
 | Open and use a session | [New, Create, Sign, Authenticate, Active](#create-and-authenticate) |
 | Enroll a local account | [NewEnrollment, CreateLocal, CreateAccount](#enroll-a-member-with-a-custom-schema) |
+| Authenticate a local account | [NewLocalAuthentication, Authenticate, FromContext](#authenticate-an-account) |
+| Serve verification and password recovery | [NewGrants, RequestPasswordReset, ConfirmPasswordReset, ConfirmEmail](#serve-password-recovery) |
+| Configure a provider | [Provider and browser-bound OAuth flows](#sign-in-with-a-provider) |
 | Manage an existing session | [Rotate, Renew, Revoke](#rotate-and-revoke) |
 | Read existing browser credentials | [NewAccessTokens, Verify, ParseRefreshToken, Matches](#credential-formats) |
 
@@ -53,6 +72,6 @@ The `session` package supports GoForj's existing HS256 access tokens and opaque 
 
 ## Compatibility and development
 
-This private module targets Go 1.21 or later. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The generated-App browser check uses the existing schema and requires no session migration. Account lookup, password and verification flows, OAuth, and framework adoption remain under development. [Generated-App upgrade test](integration/README.md)
+This private module targets Go 1.21 or later. Session conformance tests exercise SQLite, MySQL, and PostgreSQL with separate connection pools. The private generator integration and its remaining acceptance checks are tracked in the [feature checklist](docs/feature-parity.md). [Generated-App upgrade test](integration/README.md)
 
 Run `make test`, `make test-integration`, and `make vet`. Regenerate this README with `make generate` after changing the example or its documentation template.

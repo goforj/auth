@@ -355,3 +355,37 @@ func TestPasswordReplacementModes(t *testing.T) {
 		t.Fatalf("operator reset retained session: %v", err)
 	}
 }
+
+// TestProviderOnlyRecovery requires an existing local credential for public recovery,
+// including legacy provider accounts that stored an unusable placeholder.
+func TestProviderOnlyRecovery(t *testing.T) {
+	const oldPlaceholder = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9r4XN0S7MsOoJ162i3A1Q9nX6F6e6"
+	for _, hash := range []string{"", oldPlaceholder, "unusable"} {
+		db, grants := newGrantFixture(t)
+		ctx := context.Background()
+		before, err := grants.RequestPasswordReset(ctx, "alice", auth.GrantClient{})
+		if err != nil || before.Token == "" {
+			t.Fatalf("issue existing local credential grant: %v", err)
+		}
+		if err := db.Table("users").Where("id = ?", 1).Update("password_hash", hash).Error; err != nil {
+			t.Fatal(err)
+		}
+		after, err := grants.RequestPasswordReset(ctx, "alice", auth.GrantClient{})
+		if err != nil || after.Token != "" || after.DeliveryError != nil {
+			t.Fatalf("provider-only recovery outcome: %v", err)
+		}
+		if err := grants.ResetPassword(ctx, before.Token, "new-password"); !errors.Is(err, auth.ErrInvalidGrant) {
+			t.Fatalf("earlier reset survived removal: %v", err)
+		}
+		if err := grants.ChangePassword(ctx, 1, "session", "original-password", "new-password"); !errors.Is(err, auth.ErrInvalidGrant) {
+			t.Fatalf("provider-only password change: %v", err)
+		}
+		if err := grants.ReplacePassword(ctx, 1, "operator-provisioned"); err != nil {
+			t.Fatalf("trusted operator provisioning: %v", err)
+		}
+		recovered, err := grants.RequestPasswordReset(ctx, "alice", auth.GrantClient{})
+		if err != nil || recovered.Token == "" {
+			t.Fatalf("recovery after trusted provision: %v", err)
+		}
+	}
+}

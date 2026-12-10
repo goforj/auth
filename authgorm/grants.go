@@ -117,7 +117,7 @@ func (grants *Grants) issue(ctx context.Context, db *gorm.DB, accountID int64, r
 		if err != nil {
 			return err
 		}
-		if !account.Active || account.Email == "" || (reset && account.PasswordHash == "") || (!reset && account.EmailVerifiedAt != nil) {
+		if !account.Active || account.Email == "" || (reset && !hasLocalPassword(account.PasswordHash)) || (!reset && account.EmailVerifiedAt != nil) {
 			return nil
 		}
 		now := time.Now().UTC()
@@ -205,7 +205,7 @@ func (grants *Grants) ResetPassword(ctx context.Context, encoded, password strin
 		if err != nil {
 			return grantLookupError(err)
 		}
-		if !account.Active {
+		if !account.Active || !hasLocalPassword(account.PasswordHash) {
 			return auth.ErrInvalidGrant
 		}
 		now := time.Now().UTC()
@@ -255,7 +255,7 @@ func (grants *Grants) ChangePassword(ctx context.Context, accountID int64, sessi
 		if err != nil {
 			return grantLookupError(err)
 		}
-		if !account.Active || bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), []byte(currentPassword)) != nil {
+		if !account.Active || !hasLocalPassword(account.PasswordHash) || bcrypt.CompareHashAndPassword([]byte(account.PasswordHash), []byte(currentPassword)) != nil {
 			return auth.ErrInvalidGrant
 		}
 		now := time.Now().UTC()
