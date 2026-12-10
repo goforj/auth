@@ -4,6 +4,7 @@ package authgorm
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/goforj/auth"
@@ -62,7 +63,7 @@ func (enrollment *Enrollment) CreateLocal(ctx context.Context, input auth.LocalC
 // Projects with required domain fields supply their own callback to CreateLocal instead.
 func CreateAccount(ctx context.Context, tx *gorm.DB, account auth.NewAccount) (int64, error) {
 	row := enrollmentAccount{
-		Username: account.Username, Email: account.Email, PasswordHash: account.PasswordHash,
+		Username: strings.TrimSpace(account.Username), Email: strings.TrimSpace(account.Email), PasswordHash: account.PasswordHash,
 		DisplayName: account.DisplayName, Active: account.Active,
 	}
 	if err := tx.WithContext(ctx).Create(&row).Error; err != nil {

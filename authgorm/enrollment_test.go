@@ -53,12 +53,14 @@ func TestStockEnrollment(t *testing.T) {
 	if err := db.Exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE, email TEXT UNIQUE, password_hash TEXT, display_name TEXT, active BOOLEAN, created_at DATETIME, updated_at DATETIME, private_field TEXT DEFAULT 'project value')`).Error; err != nil {
 		t.Fatal(err)
 	}
-	input := auth.LocalCredentials{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true}
+	input := auth.LocalCredentials{Username: " alice ", Email: " alice@example.com ", Password: "Secret-pass", Active: true}
 	id, err := enrollment.CreateLocal(context.Background(), input, authgorm.CreateAccount)
 	if err != nil || id <= 0 {
 		t.Fatalf("id = %d, error = %v", id, err)
 	}
 	var row struct {
+		Username     string
+		Email        string
 		ID           int64
 		DisplayName  string
 		PasswordHash string
@@ -68,7 +70,7 @@ func TestStockEnrollment(t *testing.T) {
 	if err := db.Table("users").Where("id = ?", id).Take(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if row.DisplayName != "alice" || !row.Active || row.PrivateField != "project value" {
+	if row.Username != "alice" || row.Email != "alice@example.com" || row.DisplayName != "alice" || !row.Active || row.PrivateField != "project value" {
 		t.Fatalf("unexpected stored fields: %+v", row)
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(row.PasswordHash), []byte(input.Password)); err != nil {
