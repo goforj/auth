@@ -1,0 +1,73 @@
+name: Generated auth
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture: [sqlite, mysql, postgres, custom-members, multi-app, starter-project]
+    env:
+      GOWORK: "off"
+      GOPRIVATE: github.com/goforj/auth
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: goforj/goforj
+          ref: 12e884e2ea57a634cde7a32a8f9fe8e4cacf9508
+          path: framework
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: framework/go.mod
+          cache-dependency-path: |
+            go.sum
+            framework/go.sum
+      - run: go install github.com/goforj/wire/cmd/wire@v1.3.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.fixture == 'sqlite' || matrix.fixture == 'starter-project'
+        with:
+          node-version: "22"
+      - name: Install Chromium for browser fixtures
+        if: matrix.fixture == 'sqlite' || matrix.fixture == 'starter-project'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.64.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Prepare the private generator
+        run: |
+          git -C framework apply --unidiff-zero "$GITHUB_WORKSPACE/integration/session-integration.patch"
+          python3 integration/generate-grant-migration.py framework --check
+      - name: Verify generator adoption and route analysis
+        if: matrix.fixture == 'multi-app'
+        working-directory: framework
+        run: |
+          go test ./internal/apiindex ./project
+          go test ./internal/forj -run 'Test(AuthModule|PrivateAuth|ProjectUsesTempl|SyncCoreLibrariesAddsTempl)'
+      - name: Exercise the generated Project
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: "!gh auth git-credential"
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          if [ "$FIXTURE" = sqlite ]; then
+            export AUTH_OAUTH_CHROMIUM_INTEGRATION=1
+            export AUTH_OAUTH_CHROMIUM_SCRIPT="$GITHUB_WORKSPACE/integration/oauth-form-post.cjs"
+          fi
+          case "$FIXTURE" in
+            sqlite|mysql|postgres)
+              (cd framework && go build -o "$RUNNER_TEMP/forj" ./cmd/forj)
+              ./integration/generated-sql.sh "$RUNNER_TEMP/forj" "$FIXTURE"
+              ;;
+            custom-members) python3 integration/custom-members.py framework ;;
+            multi-app) ./integration/multi-app.sh framework ;;
+            starter-project) python3 integration/starter-project.py framework ;;
+          esac

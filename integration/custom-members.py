@@ -1,7 +1,6 @@
 """Run an existing custom members Project through the private renderer and ordinary HTTP handlers."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 import hashlib
 from http.cookiejar import CookieJar
 import json
@@ -9,70 +8,12 @@ import os
 from pathlib import Path
 import secrets
 import shutil
-import socket
 import sqlite3
-import subprocess
 import tempfile
-import time
-import urllib.error
 import urllib.request
 
 
-def run(arguments, cwd, env):
-    """Keep command diagnostics available without printing process-local credentials."""
-    result = subprocess.run([str(value) for value in arguments], cwd=cwd, env=env, text=True, capture_output=True)
-    if result.returncode:
-        raise RuntimeError(result.stdout + result.stderr)
-    return result.stdout
-
-
-def port():
-    """Allocate an isolated loopback listener for this disposable App."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def request(opener, url, body=None):
-    """Exercise the real controller with normal redirects and browser cookie handling."""
-    headers = {"Content-Type": "application/json"} if body is not None else {}
-    data = json.dumps(body).encode() if body is not None else None
-    try:
-        response = opener.open(urllib.request.Request(url, data=data, headers=headers), timeout=20)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        raw = response.read().decode()
-        return response.status, json.loads(raw) if raw else {}
-
-
-@contextmanager
-def serve(binary, project, env, log):
-    """Start only the fixture's App and retain startup output on failure."""
-    with log.open("w") as output:
-        process = subprocess.Popen([binary, "http:serve", "--host", "127.0.0.1", "--port", env["API_HTTP_PORT"]], cwd=project, env=env, stdout=output, stderr=output)
-        try:
-            base = "http://127.0.0.1:" + env["API_HTTP_PORT"]
-            deadline = time.monotonic() + 30
-            while True:
-                if process.poll() is not None:
-                    raise RuntimeError(log.read_text())
-                try:
-                    if urllib.request.urlopen(base + "/-/health", timeout=1).status == 200:
-                        break
-                except (OSError, urllib.error.URLError):
-                    pass
-                if time.monotonic() > deadline:
-                    raise RuntimeError("custom members App startup timed out\n" + log.read_text())
-                time.sleep(0.1)
-            yield base
-        finally:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+from project_http import port, request, run, serve
 
 
 def rows(database, query, parameters=()):
@@ -123,7 +64,7 @@ def main():
         source = injector.read_text().replace('"example.com/custommembers/internal/auth"', '"example.com/custommembers/internal/auth"\n "example.com/custommembers/internal/members"').replace("auth.NewController,", "auth.NewController,\n members.NewController,")
         injector.write_text(source)
         routes = project / "app/routes.go"
-        source = routes.read_text().replace('"example.com/custommembers/internal/auth"', '"example.com/custommembers/internal/auth"\n "example.com/custommembers/internal/members"').replace("authController *auth.Controller,", "authController *auth.Controller,\n membersController *members.Controller,").replace("api.Mount(authController.Routes())", "api.Mount(authController.Routes())\n api.Mount(membersController.Routes())")
+        source = routes.read_text().replace('"example.com/custommembers/internal/auth"', '"example.com/custommembers/internal/auth"\n "example.com/custommembers/internal/members"').replace("authController *auth.Controller,", "authController *auth.Controller,\n authRoutes *AuthRoutes,\n membersController *members.Controller,").replace("api.Mount(authController.Routes())", "api.Mount(authRoutes.Routes(authController, authService))\n api.Mount(membersController.Routes())")
         routes.write_text(source)
         account_migrations = list((project / "migrations").rglob("2026_04_09_000001_auth_users.go"))
         if len(account_migrations) != 1:
@@ -142,8 +83,10 @@ def main():
             run(["go", "mod", "edit", "-replace=github.com/goforj/auth=" + str(args.module.resolve())], project, env)
         for _ in range(2):
             run([renderer, "render"], project, env)
-            if hashes(owned, project) != before:
-                raise RuntimeError("render changed an existing member model, App provider, binding, or route provider")
+            after = hashes(owned, project)
+            if after != before:
+                changed = [name for name in before if after[name] != before[name]]
+                raise RuntimeError("render changed existing Project files: " + ", ".join(changed))
             migrations_after = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (project / "migrations").rglob("[0-9]*.go")}
             if any(migrations_after.get(name) != digest for name, digest in migrations_before.items()):
                 raise RuntimeError("render changed an existing Project migration")
@@ -151,8 +94,10 @@ def main():
         if not args.module and selected_module.get("Replace") is not None:
             raise RuntimeError("final custom members validation must select an unreplaced private module")
         print("selected auth module:", selected_module.get("Version", "local replacement"), flush=True)
-        binary = temporary / "app"
-        run(["go", "build", "-o", binary, "./cmd/app"], project, env)
+        run(["go", "test", "-race", "-tags=sqlite", "./internal/members", "-run", "TestProjectAccountContract", "-count=1"], project, env)
+        print("Project-owned account adapter contract passed", flush=True)
+        run([renderer, "build"], project, env)
+        binary = project / "bin/app"
         database = temporary / "members.sqlite"
         env.update(APP_ENV="local", API_HTTP_PORT=str(port()), APP_URL="", API_JWT_SECRET_KEY=secrets.token_hex(32), DB_DRIVER="sqlite", DB_DSN="", DB_DATABASE="", DB_SQLITE_DATABASE=str(database), AUTH_BOOTSTRAP_USERNAME="", AUTH_BOOTSTRAP_EMAIL="", AUTH_BOOTSTRAP_PASSWORD="", AUTH_COOKIE_SECURE="false", MEMBERS_DELIVERY_OUTBOX=str(temporary / "outbox.jsonl"))
         env["APP_URL"] = "http://127.0.0.1:" + env["API_HTTP_PORT"]

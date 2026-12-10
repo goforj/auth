@@ -27,15 +27,15 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [x] Deliver committed grants through the Project's delivery implementation. A throttled resend preserves the usable grant. [Grant delivery tests](../authgorm/grants_test.go)
 - [x] Serve standard-library and generated HTTP recovery handlers, keep operational failures private, return the Project's verification profile, and clear cookies only after a committed reset. [HTTP tests](../authweb/recovery_test.go)
 - [x] Exclude provider-only accounts with empty, malformed, or legacy placeholder hashes from password recovery until an operator provisions a local password. [Recovery tests](../authgorm/grants_test.go)
-- [ ] Verify public response uniformity, local token exposure, operator resets and profile updates through the adopted routes, including delivery and database failures.
+- [x] Verify public response uniformity, local token exposure, operator resets and profile updates through the adopted routes, including delivery and database failures. [Generated route suite](../integration/generated-sql.sh) · [HTTP failure cases](../authweb/recovery_test.go)
 - [x] Exercise the four built-in provider clients and a custom provider against HTTP fixtures. [Provider tests](../oauth/provider_test.go) · [Apple identity token tests](../oauth/apple_test.go)
-- [ ] Exercise configured OAuth providers and a Project-supplied provider through sign-in, enrollment, link, and unlink. Cover single-use state, verified subject identity, collisions, duplicate callbacks, and preserving the last sign-in method.
+- [x] Exercise configured OAuth providers and a Project-supplied provider through sign-in, enrollment, link, and unlink. Cover single-use state, verified subject identity, collisions, duplicate callbacks, and preserving the last sign-in method. [Generated provider suite](../integration/generated-sql.sh) · [Custom provider](../integration/custom-members.py) · [Cross-site link and replay](../integration/oauth-form-post.cjs)
 
 ## App and framework adoption
 
-- [ ] Mount the default browser routes and replace one handler. Preserve cookies, error payloads, route-specific middleware, public profile shape, and the existing current-user facade. Handlers can read a principal from standard Go context.
+- [x] Mount the default browser routes and replace one handler. Preserve cookies, error payloads, route-specific middleware, public profile shape, and the existing current-user facade. Handlers can read a principal from standard Go context. [Four-App route and OpenAPI test](../integration/multi-app.sh)
 - [ ] Prove bootstrap, operator commands, cleanup scheduling, route listing, OpenAPI, starter UI, and metrics in the private generated integration.
-- [ ] Adopt a stock legacy Project explicitly. Preserve edited and unknown-baseline files. Record forward migration inputs, grant invalidation rules, deployment order, and rollback compatibility.
+- [x] Adopt a stock legacy Project explicitly. Preserve edited and unknown-baseline files. Record forward migration inputs, grant invalidation rules, deployment order, and rollback compatibility. [Upgrade and preservation tests](../integration/upgrade.sh) · [Deployment order](../authgorm/migrations/README.md)
 - [x] Change only the remote module pin and observe corrected account creation behavior with identical generated Go source. [Module pin test](../integration/module-pin.sh)
 - [x] Rerender a customized stock Project twice, preserve its model, applied migration sources, branded reset message, and local module replacement, then build and enroll with the Project's organization column. [Customization test](../integration/customized-project.py)
 - [x] Add named Apps to a running single-App Project. Verify shared and independent sessions, schema ownership, the selected named database, bootstrap, and per-App OAuth and signup policy with four compiled binaries. [Multi-App test](../integration/multi-app.sh)

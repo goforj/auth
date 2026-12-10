@@ -60,6 +60,11 @@ go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/session/gormses
 go test -tags=integration,sqlite ./internal/auth -count=1
 python3 "$auth_dir/integration/customized-project.py" "$PWD" "$trial_dir/forj-private"
 node "$auth_dir/integration/browser.cjs" "$PWD" "$trial_dir/original" "$PWD/bin/app"
+node "$auth_dir/integration/browser-sliding.cjs" "$PWD" "$PWD/bin/app" "$trial_dir/framework"
+if [ "${AUTH_VERIFY_MODULE_PINS:-0}" = 1 ]; then
+  owner_ref=${AUTH_OWNER_MODULE_REF:-$(git -C "$auth_dir" rev-parse HEAD)}
+  "$auth_dir/integration/owner-pin.sh" "$PWD" "$trial_dir/forj-private" "$owner_ref"
+fi
 if [ -n "${AUTH_MEASURE_REQUESTS:-}" ]; then
   python3 "$auth_dir/integration/request-cost.py" "$PWD" "$trial_dir/original" "$PWD/bin/app" --requests "$AUTH_MEASURE_REQUESTS"
 fi

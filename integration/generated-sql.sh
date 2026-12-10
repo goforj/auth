@@ -28,7 +28,8 @@ for variant in baseline oauth; do
   "$renderer" build
   go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/authgorm
   # The generated harness creates a private DB container or SQLite file and clears its own fixtures.
-  DB_DSN= DB_DRIVER="$driver" AUTH_INTEGRATION_USE_CONFIGURED_DB=false \
+  cp "$auth_dir/integration/testdata/operator_workflow_test.go" internal/auth/command_http_contract_test.go
+  AUTH_CONTRACT_SCRIPT="$auth_dir/integration/operator-workflow.py" DB_DSN= DB_DRIVER="$driver" AUTH_INTEGRATION_USE_CONFIGURED_DB=false \
     go test -count=1 -tags="integration,$driver" ./internal/auth
   cd "$trial"
 done

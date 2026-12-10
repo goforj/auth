@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -131,6 +132,14 @@ def shared_browser_cookie(app, dashboard, staff):
     with urllib.request.urlopen(urllib.request.Request(dashboard + "/dashboard/v1/auth/me", headers={"Cookie": header}), timeout=5) as response:
         if response.status != 200 or b"alice@example.test" not in response.read():
             raise RuntimeError("shared App did not authenticate the owning App's browser session")
+    profile = urllib.request.Request(app + "/api/v1/auth/profile", data=b"{}", headers={"Cookie": header, "Content-Type": "application/json"})
+    with urllib.request.urlopen(profile, timeout=5) as response:
+        if json.loads(response.read()) != {"marker": "owned-profile"}:
+            raise RuntimeError("App-owned profile replacement did not handle the normal protected route")
+    refresh = urllib.request.Request(staff + "/api/v1/auth/refresh", data=b"{}", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(refresh, timeout=5) as response:
+        if json.loads(response.read()) != {"marker": "owned-refresh"}:
+            raise RuntimeError("App-owned refresh replacement did not match its public metadata")
     try:
         urllib.request.urlopen(urllib.request.Request(staff + "/api/v1/auth/me", headers={"Cookie": header}), timeout=5)
     except urllib.error.HTTPError as error:
@@ -177,6 +186,70 @@ func TestAuthSelectedPool(t *testing.T) {{
 '''
 
 
+def compatibility_route_test():
+    """Keep the original controller route API correct for direct callers."""
+    return '''package auth
+import "testing"
+// TestAuthCompatibilityRouteSelection preserves the old controller's runtime provider gate.
+func TestAuthCompatibilityRouteSelection(t *testing.T) {
+ service := &Service{providers: &OAuthProviders{Policy: OAuthProviderPolicy{Enabled:true}}}
+ controller := NewController(service)
+ local, oauth := controller.LocalRoutes(), controller.OAuthRoutes()
+ enabled := controller.Routes()
+ if len(enabled) != len(local)+len(oauth) { t.Fatal("direct controller lost enabled routes") }
+ service.providers.Policy.Enabled=false
+ disabled := controller.Routes()
+ if len(disabled) != len(local) { t.Fatal("direct controller exposed disabled OAuth routes") }
+ for i := range local { if local[i].Path()!=disabled[i].Path() { t.Fatal("direct controller changed local route order") } }
+}
+'''
+
+
+def schema_body(document, schema):
+    """Follow local component references when checking an owned handler's response."""
+    while "$ref" in schema:
+        schema = document["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
+    return schema
+
+
+def verify_api_contract(project, name, route_table):
+    """Compare actual registered auth routes with published OpenAPI and the selected handler policy."""
+    path = project / "build" / ("openapi.json" if name == "app" else name + "/openapi.json")
+    document = json.loads(path.read_text())
+    indexed = {(method.upper(), path) for path, item in document["paths"].items() if "/auth/" in path for method in item if method in {"get", "post", "put", "patch", "delete", "head", "options", "trace"}}
+    registered = set()
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", route_table).splitlines():
+        columns = line.split("|")
+        if len(columns) < 4 or "/auth/" not in columns[1]:
+            continue
+        route = re.sub(r":([A-Za-z_][A-Za-z0-9_]*)", r"{\1}", columns[1].strip())
+        for method in re.findall(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)\b", columns[2]):
+            registered.add((method, route))
+    if indexed != registered:
+        raise RuntimeError(f"{name} registered/OpenAPI auth route mismatch: indexed={indexed}, registered={registered}")
+    if name == "status":
+        if indexed or document.get("components", {}).get("securitySchemes"):
+            raise RuntimeError("non-auth App inherited authentication metadata")
+        return
+    prefix = "/dashboard/v1" if name == "dashboard" else "/api/v1"
+    operations = document["paths"]
+    cookies = [{"authAccess": []}, {"authRefresh": []}]
+    if operations[prefix + "/auth/me"]["get"].get("security") != cookies:
+        raise RuntimeError(f"{name} protected /me lost exact cookie security")
+    if operations[prefix + "/auth/login"]["post"].get("security"):
+        raise RuntimeError(f"{name} login inherited cookie security")
+    expected_refresh = None if name == "staff" else [{"authRefresh": []}]
+    if operations[prefix + "/auth/refresh"]["post"].get("security") != expected_refresh:
+        raise RuntimeError(f"{name} refresh metadata does not match its selected handler")
+    if name == "dashboard" and operations[prefix + "/auth/oauth/{provider}/link/start"]["get"].get("security") != cookies:
+        raise RuntimeError("OAuth linking lost its actual authentication middleware")
+    if name == "app":
+        operation = operations[prefix + "/auth/profile"]["post"]
+        body = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        if "marker" not in schema_body(document, body).get("properties", {}) or operation.get("security") != cookies:
+            raise RuntimeError("owned profile replacement lost response schema or explicit middleware")
+
+
 def main():
     framework = Path(sys.argv[1]).resolve(strict=True)
     env = os.environ.copy()
@@ -208,7 +281,7 @@ def main():
         (project / ".goforj.yml").write_text(json.dumps(config))
         run([binary, "render"], project, env)
         single_binary = trial / "app-single"
-        run(["go", "build", "-o", single_binary, "./cmd/app"], project, env)
+        run([binary, "build", "-o", single_binary], project, env)
         single_env = env.copy()
         single_env.update(APP_ENV="local", API_JWT_SECRET_KEY="single-disposable-signing-key-0123456789", DB_DRIVER="sqlite", DB_DSN="", DB_DATABASE="", DB_SQLITE_DATABASE=str(trial / "single.db"), AUTH_BOOTSTRAP_USERNAME="", AUTH_BOOTSTRAP_EMAIL="", AUTH_BOOTSTRAP_PASSWORD="")
         for key in ("FORJ_APP", "FORJ_COMMAND_PREFIX", "DB_DEFAULT"):
@@ -243,8 +316,21 @@ def main():
         if "bindings.AllowSignup = true" not in policy:
             raise RuntimeError("dashboard provider no longer exposes the supported signup policy")
         dashboard_provider.write_text(policy.replace("bindings.AllowSignup = true", "bindings.AllowSignup = false"))
+        root_routes = project / "app/auth_routes.go"
+        root_source = root_routes.read_text()
+        if '"/auth/profile", authController.UpdateProfile' not in root_source:
+            raise RuntimeError("owned profile route seed changed")
+        root_routes.write_text(root_source.replace('"/auth/profile", authController.UpdateProfile', '"/auth/profile", ownedProfile') + '\n// ownedProfile replaces one standard handler while its route retains authentication.\nfunc ownedProfile(r web.Context) error { return r.JSON(http.StatusOK, OwnedProfile{Marker: "owned-profile"}) }\n// OwnedProfile exposes only the App-selected response fields.\ntype OwnedProfile struct { Marker string `json:"marker"` }\n')
+        staff_routes = project / "app/staff/auth_routes.go"
+        staff_source = staff_routes.read_text()
+        if '"/auth/refresh", authController.Refresh' not in staff_source:
+            raise RuntimeError("owned refresh route seed changed")
+        staff_routes.write_text(staff_source.replace('"/auth/refresh", authController.Refresh', '"/auth/refresh", ownedRefresh') + '\n// ownedRefresh demonstrates a replacement whose policy must not be inferred from its path.\nfunc ownedRefresh(r web.Context) error { return r.JSON(http.StatusOK, map[string]any{"marker": "owned-refresh"}) }\n')
+        owned_routes = {path: path.read_bytes() for path in (root_routes, staff_routes)}
         before = migration_hashes(project)
         run([binary, "render"], project, env)
+        if any(path.read_bytes() != source for path, source in owned_routes.items()):
+            raise RuntimeError("rerender rewrote App-owned handler replacements")
         if migration_hashes(project) != before:
             raise RuntimeError("rerender rewrote migration history")
         if list((project / "migrations/dashboard").glob("**/*auth*.go")):
@@ -255,14 +341,16 @@ def main():
             if len(files) != expected:
                 raise RuntimeError(f"{owner} should own {expected} auth migrations for its consumers")
         for name, appdir, package in (("app", "app", "app"), ("dashboard", "app/dashboard", "dashboardapp"), ("staff", "app/staff", "staffapp")):
-            run(["go", "build", "-o", trial / name, f"./cmd/{name}"], project, env)
+            run([binary, *([] if name == "app" else [name]), "build", "-o", trial / name], project, env)
             (project / appdir / "auth_ownership_fixture_test.go").write_text(schedule_test(package, module))
-        run(["go", "build", "-o", trial / "status", "./cmd/status"], project, env)
+        run([binary, "status", "build", "-o", trial / "status"], project, env)
         run([trial / "app", "migrate"], project, single_env)
         run([trial / "app", "auth:create-user", "--username", "single_after", "--email", "single-after@example.test", "--password", "Fixture-Account-Password-123!"], project, single_env)
         if query(trial / "single.db", "SELECT username FROM users ORDER BY username") != [("single_after",), ("single_user",)]:
             raise RuntimeError("adding named OAuth Apps changed the default App's existing accounts")
         run(["go", "test", "./app", "./app/dashboard", "./app/staff", "-run", "^TestAuthSchemaScheduleOwner$", "-count=1"], project, env)
+        (project / "internal/auth/route_compatibility_fixture_test.go").write_text(compatibility_route_test())
+        run(["go", "test", "./internal/auth", "-run", "^TestAuthCompatibilityRouteSelection$", "-count=1"], project, env)
         (project / "migrations/selected_pool_fixture_test.go").write_text(selected_pool_test(module))
         run(["go", "test", "./migrations", "-run", "^TestAuthSelectedPool$", "-count=1"], project, env)
 
@@ -309,6 +397,7 @@ INSERT INTO auth_oauth_states(provider,state,code_verifier,expires_at) VALUES('g
         for name, username, invocation in (("app", "alice", owner_runtime), ("dashboard", "bob", consumer_runtime), ("staff", "carol", staff_runtime)):
             run([trial / name, "auth:create-user", "--username", username, "--email", username + "@example.test", "--password", "Fixture-Account-Password-123!"], project, invocation)
             routes = run([trial / name, "route:list"], project, runtime)
+            verify_api_contract(project, name, routes)
             prefix = "/dashboard/v1" if name == "dashboard" else "/api/v1"
             if prefix + "/auth/login" not in routes:
                 raise RuntimeError(f"{name} lost its App-owned auth route policy")
@@ -323,7 +412,9 @@ INSERT INTO auth_oauth_states(provider,state,code_verifier,expires_at) VALUES('g
         for database, count in ((shared, 11), (isolated, 8)):
             if query(database, "SELECT COUNT(*) FROM migrations") != [(count,)]:
                 raise RuntimeError("auth migration IDs were not applied exactly once per schema")
-        if "/auth/" in run([trial / "status", "route:list"], project, runtime):
+        status_routes = run([trial / "status", "route:list"], project, runtime)
+        verify_api_contract(project, "status", status_routes)
+        if "/auth/" in status_routes:
             raise RuntimeError("non-auth App inherited authentication routes")
         with serve(trial / "app", project, runtime, trial / "app.log") as app_url, serve(trial / "dashboard", project, runtime, trial / "dashboard.log") as dashboard_url, serve(trial / "staff", project, runtime, trial / "staff.log") as staff_url:
             shared_browser_cookie(app_url, dashboard_url, staff_url)
@@ -335,6 +426,7 @@ INSERT INTO auth_oauth_states(provider,state,code_verifier,expires_at) VALUES('g
         if query(isolated, "SELECT COUNT(*) FROM migrations") != [(8,)]:
             raise RuntimeError("named owner could not reapply its selected-pool migration")
         print(f"Remote auth module: {private_version} (no replacement).")
+        print("PASS: normal forj builds publish exact per-App OpenAPI, including owned handler/schema/security replacements.")
         print("PASS: single-App user creation survives adding named OAuth Apps with unchanged App and user source.")
         print("PASS: shared Apps accept the same browser session; the isolated App rejects it.")
         print("PASS: App-owned signup policy returns 200 vs 403 independently, with operator provisioning preserved.")

@@ -1,5 +1,8 @@
 name: Test
 on: [push, pull_request]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -33,11 +36,12 @@ jobs:
         with:
           go-version: stable
       - run: go install github.com/goforj/wire/cmd/wire@v1.3.1
-      - run: npm install --prefix "$RUNNER_TEMP/browser" playwright@1.64.1
+      - run: npm install --prefix "$RUNNER_TEMP/browser" playwright@1.64.1 typescript@5.9.3
       - run: "$RUNNER_TEMP/browser/node_modules/.bin/playwright install --with-deps chromium"
       - name: Exercise both generated binaries
         env:
           AUTH_VERIFY_MODULE_PINS: "1"
+          AUTH_OWNER_MODULE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
           AUTH_MEASURE_REQUESTS: "100"
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "1"

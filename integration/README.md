@@ -1,4 +1,6 @@
-# Browser upgrade test
+# Generated Project verification
+
+## Browser upgrade
 
 One Chromium browser signs in on a generated SQLite App and keeps its cookies while the binary changes. Two upgraded processes then share the database and signing key. The test checks access-only authentication, simultaneous refresh requests with one winner, rejection of the superseded cookie, and immediate revocation on the other process.
 
@@ -11,6 +13,8 @@ Run the script with a GoForj checkout at commit `12e884e2ea57a634cde7a32a8f9fe8e
 The private renderer keeps legacy auth when `render.auth_module` is absent. Set it to `true` in `.goforj.yml` to adopt the module. First adoption checks existing auth files against known templates. Projects with customized or unknown-baseline auth must reconcile those files explicitly. Once adopted, the renderer preserves Project edits.
 
 With private repository read access, run `AUTH_VERIFY_MODULE_PINS=1 ./integration/upgrade.sh /path/to/goforj` to also build the same generated sources against two remote module pins. The test creates a stock account with each binary and checks that the newer module restores username and email trimming. It checks every Go source file before and after both builds. [Module pin test](module-pin.sh)
+
+The renderer treats its private auth requirement as a minimum within the `v0.0.x` series. A Project can select a newer compatible commit with `go get`, or keep its own copy with a Go module replacement. Rerendering retains that choice. The owner-pin test removes the local replacement, selects a real newer remote revision, renders, and builds. [Pin preservation](owner-pin.sh)
 
 After the browser tracking migration, protected requests can extend a browser session past its original cookie expiry. If an extension requires a fresh cookie, one database update selects the request allowed to send it. An immediately preceding credential, bound to the same browser and address, can recover access on any replica for two seconds. That response carries no refresh cookie. Explicit refresh still requires the current credential. Drain legacy writers and in-flight responses when enabling the new behavior. [Migration and rollout](../authgorm/migrations/browser-sessions.md) · [Two-replica starter test](browser-sliding.cjs)
 
@@ -68,3 +72,18 @@ The typed forward migration seeds snapshot the module's SQL inputs. Regenerate t
 ./integration/generate-grant-migration.py /path/to/goforj-auth-integration
 ./integration/generate-grant-migration.py /path/to/goforj-auth-integration --check
 ```
+
+## App-owned routes and API metadata
+
+Module-based Apps own their endpoint list in `app/auth_routes.go` or `app/<name>/auth_routes.go`. Replace one handler in `AuthRoutes.Routes` and retain the middleware required by that endpoint. The static route list gives normal `forj build` the selected handler's request and response schemas. Cookie security follows the middleware actually mounted on the route. A replacement handler does not inherit the standard refresh-cookie requirement merely because its path is `/auth/refresh`.
+
+The first render makes a targeted migration from a known generated controller mount to the App-owned route provider, preserving surrounding App route code. Later renders preserve that composition and the owned handler list. Customized controllers remain available through their existing routes for explicit reconciliation. Direct callers of `Controller.Routes()` retain its runtime local and OAuth selection.
+
+The multi-App check uses normal builds and compares every registered auth method and path from `route:list` with each App's OpenAPI document. It also verifies a custom profile response behind explicit auth middleware and a replacement refresh handler with its own public policy. API artifacts remain at `build/openapi.json` for the default App and `build/<name>/openapi.json` for a named App.
+
+
+## Generated database and starter checks
+
+The database matrix builds the stock App twice per engine, with local auth alone and with OAuth. It runs the generated auth suite, creates and resets an operator account through the binary, completes a verification-required registration over HTTP, and scrapes the login counter. The suites use a temporary SQLite file or disposable MySQL and PostgreSQL containers. The Apple callback check uses a local HTTPS provider fixture and Chromium. [Database matrix](generated-sql.sh) · [Operator and HTTP workflow](operator-workflow.py) · [Cross-site callback](oauth-form-post.cjs)
+
+The starter Project enables the full component set on the default Vue App, shares that database with a React App, and gives the server-rendered App its own database. The check builds all three frontends and binaries and signs in through each visible form. [Starter Project](starter-project.py) · [Browser sign-in](starter-login.cjs)
