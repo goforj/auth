@@ -31,9 +31,14 @@ func TestPrograms(t *testing.T) {
 			}
 			args = append(args, "./"+dir)
 			cmd := exec.Command("go", args...)
-			got, err := cmd.CombinedOutput()
-			if err != nil || !bytes.Equal(got, want) {
-				t.Fatalf("run example: %v, output %s", err, strings.TrimSpace(string(got)))
+			var diagnostics bytes.Buffer
+			cmd.Stderr = &diagnostics
+			got, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("run example: %v\n%s", err, diagnostics.String())
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("example output differs\ngot: %s\nwant: %s", strings.TrimSpace(string(got)), strings.TrimSpace(string(want)))
 			}
 		})
 	}
