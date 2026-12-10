@@ -1,11 +1,593 @@
+diff --git a/internal/forj/project_renderer.go b/internal/forj/project_renderer.go
+index 86177d76a0d4afa94465513df3424ac186976fac..fd36744c1a38e7296d0cd1a42154807517532a0d 100644
+--- a/internal/forj/project_renderer.go
++++ b/internal/forj/project_renderer.go
+@@ -455,0 +456,3 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
++	if err := p.validateAuthModuleAdoption(projectComponents); err != nil {
++		return err
++	}
+@@ -1237,0 +1241,3 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
++	if err := p.saveAuthModuleBaseline(projectComponents); err != nil {
++		return err
++	}
+@@ -3155,0 +3162,3 @@ func (p *ProjectRenderer) syncCoreLibrariesInDir(dir string) error {
++	if p.config != nil && p.config.Render.AuthModule && components.Auth && components.HasDatabase() {
++		modules = append(modules, privateAuthModule+"@"+privateAuthModuleVersion)
++	}
+@@ -3912,0 +3922,7 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
++	if preserve, err := p.preserveAdoptedAuthFile(destPath, tmpl); err != nil {
++		return err
++	} else if preserve {
++		p.stats.recordSkipped(destPath)
++		return nil
++	}
++	tmpl = authTemplateSource(tmpl, data)
+diff --git a/internal/forj/project_renderer_auth_module.go b/internal/forj/project_renderer_auth_module.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3eb79a60c808373dc5ff8caacd0b68d43ef5eaa7
+--- /dev/null
++++ b/internal/forj/project_renderer_auth_module.go
+@@ -0,0 +1,229 @@
++package forj
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"os"
++	"path/filepath"
++	"strings"
++
++	"github.com/goforj/goforj/project"
++)
++
++// privateAuthModule identifies the unpublished integration independently of public core dependency pins.
++const privateAuthModule = "github.com/goforj/auth"
++
++// privateAuthModuleVersion pins the private integration without requiring an unreleased module lookup.
++const privateAuthModuleVersion = "v0.0.0-20261210060632-9dba9cd0dbc9"
++
++// authModuleBaselineFile preserves the last adopted output so future private revisions can upgrade unchanged files.
++const authModuleBaselineFile = ".goforj.auth_module.json"
++
++// legacyAuthTemplate returns the frozen implementation for the files changed by private module adoption.
++func legacyAuthTemplate(path string) string {
++	switch path {
++	case "internal/auth/service.go.tmpl", "internal/auth/service_integration_test.go.tmpl", "internal/auth/user.go.tmpl", "internal/auth/controller.go.tmpl", "internal/auth/session.go.tmpl":
++		return "internal/auth/legacy/" + strings.TrimPrefix(path, "internal/auth/")
++	default:
++		return path
++	}
++}
++
++// authTemplateSource keeps the established generated implementation unless the Project explicitly opts in.
++func authTemplateSource(path string, data any) string {
++	var config *project.Config
++	switch value := data.(type) {
++	case *project.Config:
++		config = value
++	case project.Config:
++		config = &value
++	case templateRenderConfig:
++		config = value.Config
++	}
++	if config != nil && !config.Render.AuthModule {
++		return legacyAuthTemplate(path)
++	}
++	return path
++}
++
++// authModuleTemplatePaths includes unchanged auth files because adoption also rerenders their application-owned copies.
++func authModuleTemplatePaths() ([]string, error) {
++	entries, err := templatesFS.ReadDir("internal/auth")
++	if err != nil {
++		return nil, err
++	}
++	var paths []string
++	for _, entry := range entries {
++		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".tmpl") {
++			paths = append(paths, "internal/auth/"+entry.Name())
++		}
++	}
++	return paths, nil
++}
++
++// authModuleDigest stores content identity without copying application source into renderer state.
++func authModuleDigest(source []byte) string {
++	digest := sha256.Sum256(source)
++	return hex.EncodeToString(digest[:])
++}
++
++// authTemplateContent renders a known baseline without publishing any files during adoption preflight.
++func (p *ProjectRenderer) authTemplateContent(path, destination string) ([]byte, error) {
++	source, err := templatesFS.ReadFile(path)
++	if err != nil {
++		return nil, err
++	}
++	tmpl, err := parseProjectTemplate(path, source)
++	if err != nil {
++		return nil, err
++	}
++	var output bytes.Buffer
++	if err := tmpl.Execute(&output, p.workspace.templateDataForApp(p.config, project.DefaultApp())); err != nil {
++		return nil, err
++	}
++	return maybeFormatGoSource(destination, output.Bytes())
++}
++
++// validateAuthModuleAdoption refuses unknown baselines before rendering can replace customized auth files.
++func (p *ProjectRenderer) validateAuthModuleAdoption(components project.Components) error {
++	if !p.config.Render.AuthModule || !components.Auth || !components.HasDatabase() {
++		return nil
++	}
++	for _, path := range []string{"internal", "internal/auth"} {
++		info, err := os.Lstat(p.workspace.path(path))
++		if os.IsNotExist(err) {
++			continue
++		}
++		if err != nil {
++			return err
++		}
++		if !info.IsDir() {
++			return fmt.Errorf("private auth module adoption requires %s to be a directory", path)
++		}
++	}
++	baseline, err := p.loadAuthModuleBaseline()
++	if err != nil {
++		return err
++	}
++	paths, err := authModuleTemplatePaths()
++	if err != nil {
++		return err
++	}
++	for _, path := range paths {
++		destination := strings.TrimSuffix(path, ".tmpl")
++		info, err := os.Lstat(p.workspace.path(destination))
++		if os.IsNotExist(err) {
++			continue
++		}
++		if err != nil {
++			return err
++		}
++		if !info.Mode().IsRegular() {
++			return fmt.Errorf("private auth module adoption requires %s to be a regular file", destination)
++		}
++		source, err := p.workspace.readFile(destination)
++		if err != nil {
++			return err
++		}
++		if baseline[destination] != "" {
++			continue
++		}
++		known := false
++		for _, candidate := range []string{legacyAuthTemplate(path), path} {
++			content, err := p.authTemplateContent(candidate, destination)
++			if err != nil {
++				return fmt.Errorf("render private auth module baseline %s: %w", candidate, err)
++			}
++			if bytes.Equal(source, content) {
++				known = true
++				break
++			}
++		}
++		if !known {
++			return fmt.Errorf("cannot adopt private auth module: %s contains customized or unknown-baseline auth code; preserve and migrate this file explicitly before enabling render.auth_module", destination)
++		}
++	}
++	return nil
++}
++
++// saveAuthModuleBaseline records successfully rendered output without claiming unrelated files in the auth package.
++func (p *ProjectRenderer) saveAuthModuleBaseline(components project.Components) error {
++	if !p.config.Render.AuthModule || !components.Auth || !components.HasDatabase() || p.inspection != nil {
++		return nil
++	}
++	paths, err := authModuleTemplatePaths()
++	if err != nil {
++		return err
++	}
++	baseline, err := p.loadAuthModuleBaseline()
++	if err != nil {
++		return err
++	}
++	for _, path := range paths {
++		destination := strings.TrimSuffix(path, ".tmpl")
++		source, err := p.workspace.readFile(destination)
++		if os.IsNotExist(err) {
++			continue
++		}
++		if err != nil {
++			return err
++		}
++		content, err := p.authTemplateContent(path, destination)
++		if err != nil {
++			return err
++		}
++		if bytes.Equal(source, content) {
++			baseline[destination] = authModuleDigest(source)
++		}
++	}
++	state, err := json.MarshalIndent(baseline, "", "  ")
++	if err != nil {
++		return err
++	}
++	return p.workspace.writeFileAtomically(filepath.FromSlash(authModuleBaselineFile), append(state, '\n'), 0o644)
++}
++
++// loadAuthModuleBaseline reads adoption evidence without inferring ownership from generated-looking source.
++func (p *ProjectRenderer) loadAuthModuleBaseline() (map[string]string, error) {
++	baseline := map[string]string{}
++	state, err := p.workspace.readFile(authModuleBaselineFile)
++	if os.IsNotExist(err) {
++		return baseline, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	if err := json.Unmarshal(state, &baseline); err != nil {
++		return nil, fmt.Errorf("read private auth module baseline: %w", err)
++	}
++	if baseline == nil {
++		baseline = map[string]string{}
++	}
++	return baseline, nil
++}
++
++// preserveAdoptedAuthFile retains application edits while unchanged generated adapters remain eligible for upgrades.
++func (p *ProjectRenderer) preserveAdoptedAuthFile(destination, path string) (bool, error) {
++	if p.inspection != nil || p.config == nil || !p.config.Render.AuthModule || !strings.HasPrefix(path, "internal/auth/") {
++		return false, nil
++	}
++	baseline, err := p.loadAuthModuleBaseline()
++	if err != nil {
++		return false, err
++	}
++	previous := baseline[destination]
++	if previous == "" {
++		return false, nil
++	}
++	source, err := p.workspace.readFile(destination)
++	if os.IsNotExist(err) {
++		return false, nil
++	}
++	if err != nil {
++		return false, err
++	}
++	return authModuleDigest(source) != previous, nil
++}
+diff --git a/internal/forj/project_renderer_auth_module_test.go b/internal/forj/project_renderer_auth_module_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..31a82ce1423b55f7f0fc019948e58cf76954af1b
+--- /dev/null
++++ b/internal/forj/project_renderer_auth_module_test.go
+@@ -0,0 +1,233 @@
++package forj
++
++import (
++	"bytes"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/goforj/goforj/project"
++)
++
++// TestAuthModuleRenderSelection preserves ordinary fresh auth and adopts the module only through explicit configuration.
++func TestAuthModuleRenderSelection(t *testing.T) {
++	t.Setenv("TMPDIR", "/tmp")
++	root := t.TempDir()
++	writeProjectRendererTestFile(t, filepath.Join(root, "go.mod"), "module example.com/authintegration\n")
++	config := &project.Config{ProjectName: "Auth integration", GoModuleName: "example.com/authintegration", Render: project.RenderConfig{Components: project.Components{CLI: true, WebAPI: true, Auth: true, DatabaseSQLite: true}}}
++	render := func() {
++		t.Helper()
++		if err := writeProjectConfig(filepath.Join(root, ".goforj.yml"), config); err != nil {
++			t.Fatal(err)
++		}
++		if err := unitProjectRenderer(t).Render(ComponentRenderInput{root: root, components: config.Render.Components}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	render()
++	checker := unitProjectRenderer(t)
++	checker.workspace = projectRenderWorkspace{root: root}
++	checker.config = config
++	for _, name := range []string{"service.go", "service_integration_test.go", "user.go", "controller.go", "session.go"} {
++		path := "internal/auth/" + name
++		want, err := checker.authTemplateContent(legacyAuthTemplate(path+".tmpl"), path)
++		if err != nil {
++			t.Fatal(err)
++		}
++		got, err := os.ReadFile(filepath.Join(root, path))
++		if err != nil || !bytes.Equal(got, want) {
++			t.Fatalf("ordinary render changed legacy %s: %v", path, err)
++		}
++	}
++	assertProjectRendererFileNotContains(t, filepath.Join(root, "go.mod"), privateAuthModule+" ")
++	if _, err := os.Stat(filepath.Join(root, authModuleBaselineFile)); !os.IsNotExist(err) {
++		t.Fatalf("legacy render wrote private adoption state: %v", err)
++	}
++	config.Render.AuthModule = true
++	render()
++	assertProjectRendererFileContains(t, filepath.Join(root, "internal/auth/service.go"), `"github.com/goforj/auth/session"`)
++	assertProjectRendererFileContains(t, filepath.Join(root, "go.mod"), privateAuthModule+" "+privateAuthModuleVersion)
++	if _, err := os.Stat(filepath.Join(root, authModuleBaselineFile)); err != nil {
++		t.Fatal(err)
++	}
++	render()
++	ownerFiles := map[string][]byte{}
++	for _, name := range []string{"user.go", "delivery.go", "mail_delivery.go"} {
++		path := filepath.Join(root, "internal/auth", name)
++		source, err := os.ReadFile(path)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if name == "user.go" {
++			source = bytes.Replace(source, []byte("type User struct {"), []byte("type User struct {\n CustomLabel string"), 1)
++		} else {
++			source = append(source, []byte("\n// Owner delivery customization.\n")...)
++		}
++		if err := os.WriteFile(path, source, 0o644); err != nil {
++			t.Fatal(err)
++		}
++		ownerFiles[path] = source
++	}
++	baseline, err := os.ReadFile(filepath.Join(root, authModuleBaselineFile))
++	if err != nil {
++		t.Fatal(err)
++	}
++	for range 2 {
++		render()
++		for path, want := range ownerFiles {
++			got, err := os.ReadFile(path)
++			if err != nil || !bytes.Equal(got, want) {
++				t.Fatalf("adopted render changed owner file %s: %v", path, err)
++			}
++		}
++	}
++	after, err := os.ReadFile(filepath.Join(root, authModuleBaselineFile))
++	if err != nil || !bytes.Equal(after, baseline) {
++		t.Fatalf("adopted render claimed owner customizations: %v", err)
++	}
++}
++
++// TestAuthModuleFreshOptInAndReplacement keeps explicit owner module selections during private integration renders.
++func TestAuthModuleFreshOptInAndReplacement(t *testing.T) {
++	t.Setenv("TMPDIR", "/tmp")
++	for _, replacement := range []bool{false, true} {
++		t.Run(map[bool]string{false: "pinned", true: "owner replacement"}[replacement], func(t *testing.T) {
++			t.Setenv("TMPDIR", "/tmp")
++			root := t.TempDir()
++			config := &project.Config{ProjectName: "Auth integration", GoModuleName: "example.com/authintegration", Render: project.RenderConfig{AuthModule: true, Components: project.Components{CLI: true, Auth: true, DatabaseSQLite: true}}}
++			writeProjectRendererTestFile(t, filepath.Join(root, "go.mod"), "module example.com/authintegration\n")
++			if replacement {
++				writeProjectRendererTestFile(t, filepath.Join(root, "go.mod"), "module example.com/authintegration\n\nrequire github.com/goforj/auth v0.0.1\n\nreplace github.com/goforj/auth => ../owner-auth\n")
++			}
++			if err := writeProjectConfig(filepath.Join(root, ".goforj.yml"), config); err != nil {
++				t.Fatal(err)
++			}
++			if err := unitProjectRenderer(t).Render(ComponentRenderInput{root: root, components: config.Render.Components}); err != nil {
++				t.Fatal(err)
++			}
++			want := privateAuthModuleVersion
++			if replacement {
++				want = "v0.0.1"
++				assertProjectRendererFileContains(t, filepath.Join(root, "go.mod"), "replace github.com/goforj/auth => ../owner-auth")
++			}
++			assertProjectRendererFileContains(t, filepath.Join(root, "go.mod"), privateAuthModule+" "+want)
++		})
++	}
++}
++
++// TestAuthModuleAdoptionPreservesUnknownFiles verifies preflight refusal across changed and unchanged auth templates.
++func TestAuthModuleAdoptionPreservesUnknownFiles(t *testing.T) {
++	t.Setenv("TMPDIR", "/tmp")
++	for _, path := range []string{"internal/auth/service.go", "internal/auth/session.go", "internal/auth/delivery.go", "internal/auth/README.md"} {
++		t.Run(path, func(t *testing.T) {
++			t.Setenv("TMPDIR", "/tmp")
++			root := t.TempDir()
++			config := &project.Config{ProjectName: "Auth integration", GoModuleName: "example.com/authintegration", Render: project.RenderConfig{AuthModule: true, Components: project.Components{CLI: true, Auth: true, DatabaseSQLite: true}}}
++			if err := writeProjectConfig(filepath.Join(root, ".goforj.yml"), config); err != nil {
++				t.Fatal(err)
++			}
++			const ownerSource = "// Owner auth customization.\n"
++			writeProjectRendererTestFile(t, filepath.Join(root, path), ownerSource)
++			err := unitProjectRenderer(t).Render(ComponentRenderInput{root: root, renderAll: true})
++			if err == nil || !strings.Contains(err.Error(), "customized or unknown-baseline") {
++				t.Fatalf("adoption = %v", err)
++			}
++			got, err := os.ReadFile(filepath.Join(root, path))
++			if err != nil || string(got) != ownerSource {
++				t.Fatalf("rejected adoption changed %s: %v", path, err)
++			}
++			if _, err := os.Stat(filepath.Join(root, "go.mod")); !os.IsNotExist(err) {
++				t.Fatalf("rejected adoption initialized go.mod: %v", err)
++			}
++		})
++	}
++}
++
++// TestAuthModuleAdoptionBaseline permits upgrades and preserves local edits after explicit adoption.
++func TestAuthModuleAdoptionBaseline(t *testing.T) {
++	t.Setenv("TMPDIR", "/tmp")
++	root := t.TempDir()
++	renderer := unitProjectRenderer(t)
++	renderer.workspace = projectRenderWorkspace{root: root}
++	renderer.config = &project.Config{Render: project.RenderConfig{AuthModule: true, Components: project.Components{Auth: true, DatabaseSQLite: true}}}
++	path := filepath.Join(root, "internal/auth/service.go")
++	writeProjectRendererTestFile(t, path, "package auth\n// Previous private revision.\n")
++	components := renderer.config.Render.Components
++	state, err := json.Marshal(map[string]string{"internal/auth/service.go": authModuleDigest([]byte("package auth\n// Previous private revision.\n"))})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(root, authModuleBaselineFile), state, 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if err := renderer.validateAuthModuleAdoption(components); err != nil {
++		t.Fatalf("unchanged previous revision refused: %v", err)
++	}
++	writeProjectRendererTestFile(t, path, "package auth\n// Locally customized private revision.\n")
++	if err := renderer.validateAuthModuleAdoption(components); err != nil {
++		t.Fatalf("adopted local customization refused: %v", err)
++	}
++}
++
++// TestAuthModuleAdoptionInvalidPaths refuses symlinks, directories, and corrupt state before auth generation.
++func TestAuthModuleAdoptionInvalidPaths(t *testing.T) {
++	t.Setenv("TMPDIR", "/tmp")
++	for _, mode := range []string{"symlink", "directory", "parent symlink", "corrupt state"} {
++		t.Run(mode, func(t *testing.T) {
++			t.Setenv("TMPDIR", "/tmp")
++			root := t.TempDir()
++			renderer := unitProjectRenderer(t)
++			renderer.workspace = projectRenderWorkspace{root: root}
++			renderer.config = &project.Config{Render: project.RenderConfig{AuthModule: true}}
++			if err := os.MkdirAll(filepath.Join(root, "internal/auth"), 0o755); err != nil {
++				t.Fatal(err)
++			}
++			var err error
++			switch mode {
++			case "symlink":
++				err = os.Symlink(filepath.Join(root, "owner.go"), filepath.Join(root, "internal/auth/service.go"))
++			case "directory":
++				err = os.Mkdir(filepath.Join(root, "internal/auth/service.go"), 0o755)
++			case "parent symlink":
++				if err := os.Remove(filepath.Join(root, "internal/auth")); err != nil {
++					t.Fatal(err)
++				}
++				err = os.Symlink(t.TempDir(), filepath.Join(root, "internal/auth"))
++			case "corrupt state":
++				err = os.WriteFile(filepath.Join(root, authModuleBaselineFile), []byte("{"), 0o644)
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err := renderer.validateAuthModuleAdoption(project.Components{Auth: true, DatabaseSQLite: true}); err == nil {
++				t.Fatal("unsafe adoption accepted")
++			}
++		})
++	}
++}
++
++// TestAuthModuleEditedLegacyAdoption protects a real legacy template customization before the first opt-in.
++func TestAuthModuleEditedLegacyAdoption(t *testing.T) {
++	t.Setenv("TMPDIR", "/tmp")
++	root := t.TempDir()
++	renderer := unitProjectRenderer(t)
++	renderer.workspace = projectRenderWorkspace{root: root}
++	renderer.config = &project.Config{GoModuleName: "example.com/authintegration", Render: project.RenderConfig{Components: project.Components{Auth: true, DatabaseSQLite: true}}}
++	const path = "internal/auth/service.go"
++	source, err := renderer.authTemplateContent(legacyAuthTemplate(path+".tmpl"), path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	source = append(source, []byte("\n// Owner authentication policy.\n")...)
++	writeProjectRendererTestFile(t, filepath.Join(root, path), string(source))
++	renderer.config.Render.AuthModule = true
++	if err := renderer.validateAuthModuleAdoption(renderer.config.Render.Components); err == nil || !strings.Contains(err.Error(), path) {
++		t.Fatalf("edited legacy adoption = %v", err)
++	}
++	got, err := os.ReadFile(filepath.Join(root, path))
++	if err != nil || !bytes.Equal(source, got) {
++		t.Fatalf("first adoption changed customized legacy source: %v", err)
++	}
++}
+diff --git a/project/config.go b/project/config.go
+index 41e75e63ac8ed18199de78ac38ba4ab3e7537917..5cde83896729255c5bf9478e31b2eebf7b480ff4 100644
+--- a/project/config.go
++++ b/project/config.go
+@@ -156,0 +157,2 @@ type RenderConfig struct {
++	// AuthModule enables the private extracted auth integration for explicit evaluation.
++	AuthModule bool `yaml:"auth_module,omitempty" json:"auth_module,omitempty"`
+diff --git a/project/config_auth_module_test.go b/project/config_auth_module_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..f855c988f9a9fe8ffe712e77667c9b27e389f63d
+--- /dev/null
++++ b/project/config_auth_module_test.go
+@@ -0,0 +1,35 @@
++package project
++
++import (
++	"encoding/json"
++	"strings"
++	"testing"
++
++	"gopkg.in/yaml.v3"
++)
++
++// TestRenderConfigAuthModule requires explicit adoption and preserves it across config rewrites.
++func TestRenderConfigAuthModule(t *testing.T) {
++	for _, enabled := range []bool{false, true} {
++		source := "render: {}\n"
++		if enabled {
++			source = "render:\n  auth_module: true\n"
++		}
++		var config Config
++		if err := yaml.Unmarshal([]byte(source), &config); err != nil {
++			t.Fatal(err)
++		}
++		if config.Render.AuthModule != enabled {
++			t.Fatalf("AuthModule = %v, want %v", config.Render.AuthModule, enabled)
++		}
++		for _, marshal := range []func(any) ([]byte, error){yaml.Marshal, json.Marshal} {
++			encoded, err := marshal(config)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if strings.Contains(string(encoded), "auth_module") != enabled {
++				t.Fatalf("AuthModule presence did not match explicit adoption: %s", encoded)
++			}
++		}
++	}
++}
+diff --git a/templates/internal/auth/controller.go.tmpl b/templates/internal/auth/controller.go.tmpl
+index fceb88b2401eff10753383d68e79a71ae4ce2b02..7208aa2f06266b2c4470b1dd4b11c7602fecb5fd 100644
+--- a/templates/internal/auth/controller.go.tmpl
++++ b/templates/internal/auth/controller.go.tmpl
+@@ -364,0 +365,3 @@ func (c *Controller) Refresh(r web.Context) error {
++		if !errors.Is(err, ErrUnauthorized) {
++			return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
++		}
+diff --git a/templates/internal/auth/controller.go.tmpl b/templates/internal/auth/legacy/controller.go.tmpl
+similarity index 100%
+copy from templates/internal/auth/controller.go.tmpl
+copy to templates/internal/auth/legacy/controller.go.tmpl
+diff --git a/templates/internal/auth/service.go.tmpl b/templates/internal/auth/legacy/service.go.tmpl
+similarity index 100%
+copy from templates/internal/auth/service.go.tmpl
+copy to templates/internal/auth/legacy/service.go.tmpl
+diff --git a/templates/internal/auth/service_integration_test.go.tmpl b/templates/internal/auth/legacy/service_integration_test.go.tmpl
+similarity index 100%
+copy from templates/internal/auth/service_integration_test.go.tmpl
+copy to templates/internal/auth/legacy/service_integration_test.go.tmpl
+diff --git a/templates/internal/auth/session.go.tmpl b/templates/internal/auth/legacy/session.go.tmpl
+similarity index 100%
+copy from templates/internal/auth/session.go.tmpl
+copy to templates/internal/auth/legacy/session.go.tmpl
+diff --git a/templates/internal/auth/user.go.tmpl b/templates/internal/auth/legacy/user.go.tmpl
+similarity index 100%
+copy from templates/internal/auth/user.go.tmpl
+copy to templates/internal/auth/legacy/user.go.tmpl
 diff --git a/templates/internal/auth/service.go.tmpl b/templates/internal/auth/service.go.tmpl
-index 2f9f2343c..4b8d42a12 100644
+index 2f9f2343c73baa7be2aac8657f81d9d42d751ffe..fc9cf460e98fc1fb2c7b55fed63200fc35c09ffd 100644
 --- a/templates/internal/auth/service.go.tmpl
 +++ b/templates/internal/auth/service.go.tmpl
-@@ -27 +27,2 @@ import (
+@@ -17,2 +16,0 @@ import (
+-	"unicode"
+-	"unicode/utf8"
+@@ -27 +25,4 @@ import (
 -	"github.com/golang-jwt/jwt/v5"
++	authcore "github.com/goforj/auth"
++	"github.com/goforj/auth/authgorm"
 +	authsession "github.com/goforj/auth/session"
-+ "github.com/goforj/auth/session/gormsession"
++	"github.com/goforj/auth/session/gormsession"
+@@ -66 +67 @@ var (
+-	ErrWeakPassword = errors.New("weak password")
++	ErrWeakPassword = authcore.ErrWeakPassword
 @@ -103,0 +105,3 @@ type Service struct {
 +	sessionStore *gormsession.Store
 +	previousRefresh [refreshSessionLockStripes]previousRefresh
@@ -17,34 +599,67 @@ index 2f9f2343c..4b8d42a12 100644
 +	currentDigest string
 +}
 +
-@@ -118,6 +128 @@ type SessionTokens struct {
+@@ -118,12 +128 @@ type SessionTokens struct {
 -type accessClaims struct {
 -	UserID    int64  `json:"uid"`
 -	SessionID string `json:"sid"`
 -	Username  string `json:"usr"`
 -	jwt.RegisteredClaims
 -}
+-
+-type weakPasswordError string
+-
+-func (e weakPasswordError) Error() string { return string(e) }
+-
+-func (e weakPasswordError) Unwrap() error { return ErrWeakPassword }
 +type accessClaims = authsession.Access
-@@ -207 +212 @@ func NewService(
+@@ -207 +206 @@ func NewService(
 -	return &Service{
 +	svc := &Service{
-@@ -223,0 +229,2 @@ func NewService(
+@@ -223,0 +223,2 @@ func NewService(
 +	svc.sessionStore = gormsession.New(sessions.db.Default, svc.sessionIdleTTL())
 +	return svc
-@@ -475 +482 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+@@ -286,0 +288,3 @@ func (s *Service) RequireAuth(next web.Handler) web.Handler {
++			if !errors.Is(err, ErrUnauthorized) {
++				return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
++			}
+@@ -475 +479 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
 -		user, session, refreshSecret, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
 +		user, session, refreshCredential, refreshCurrent, err := s.authenticateRefreshSession(r, allowReplay)
-@@ -481 +488 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+@@ -478,0 +483,6 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
++		// Complete required activity writes before consuming the refresh credential.
++		lastSeenAt := time.Now().UTC()
++		s.users.TouchProfileLastSeen(r.Context(), user, lastSeenAt)
++		if err := s.users.PersistLastSeen(r.Context(), user.ID, lastSeenAt); err != nil {
++			return nil, SessionTokens{}, err
++		}
+@@ -481 +491 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
 -			tokens, err = s.rotateRefreshSession(r.Context(), user, session, r.Request().UserAgent(), r.RealIP())
 +			tokens, err = s.rotateRefreshSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
-@@ -483 +490 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+@@ -483 +493 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
 -			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshSecret, r.Request().UserAgent(), r.RealIP())
-+			tokens, err = s.issueTokenPairForSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
-@@ -514,0 +522 @@ func (s *Service) Logout(r web.Context) error {
++			tokens, err = s.renewAccessForSession(r.Context(), user, session, refreshCredential, r.Request().UserAgent(), r.RealIP())
+@@ -490,8 +499,0 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		lastSeenAt := time.Now().UTC()
+-		if session.LastSeenAt != nil {
+-			lastSeenAt = session.LastSeenAt.UTC()
+-		}
+-		s.users.TouchProfileLastSeen(r.Context(), user, lastSeenAt)
+-		if err := s.users.PersistLastSeen(r.Context(), user.ID, lastSeenAt); err != nil {
+-			return nil, SessionTokens{}, err
+-		}
+@@ -502 +504,5 @@ func (s *Service) handleRefreshSession(r web.Context, allowReplay, rotate bool)
+-		flow.Set("unauthorized", "invalid_session")
++		if errors.Is(err, ErrUnauthorized) {
++			flow.Set("unauthorized", "invalid_session")
++		} else {
++			flow.Set("failed", "infrastructure_error")
++		}
+@@ -514,0 +521 @@ func (s *Service) Logout(r web.Context) error {
 +
-@@ -518,0 +527 @@ func (s *Service) Logout(r web.Context) error {
+@@ -518,0 +526 @@ func (s *Service) Logout(r web.Context) error {
 +
-@@ -520,5 +529,23 @@ func (s *Service) Logout(r web.Context) error {
+@@ -520,5 +528,23 @@ func (s *Service) Logout(r web.Context) error {
 -	if sessionID := s.sessionIDFromRequest(r); sessionID != "" {
 -		if err := s.sessions.Revoke(r.Context(), sessionID, time.Now().UTC()); err != nil {
 -{{- if .Components.Metrics }}
@@ -73,58 +688,115 @@ index 2f9f2343c..4b8d42a12 100644
 +	}
 +	if owner != 0 {
 +		if err := s.sessionStore.Revoke(r.Context(), owner, id); err != nil {
-@@ -526,0 +554,2 @@ func (s *Service) Logout(r web.Context) error {
+@@ -526,0 +553,2 @@ func (s *Service) Logout(r web.Context) error {
 +		s.sessions.invalidateSession(r.Context(), id)
 +
-@@ -528,0 +558 @@ func (s *Service) Logout(r web.Context) error {
+@@ -528,0 +557 @@ func (s *Service) Logout(r web.Context) error {
 +
-@@ -1289,0 +1320 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -572,2 +601,4 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+-	if err := s.validatePassword(password); err != nil {
+-		return nil, err
++	enrollment := authgorm.NewEnrollment(s.users.db.Default, s.passwordPolicy())
++	input := authcore.LocalCredentials{
++		Username: username, Email: email, Password: password,
++		DisplayName: displayName, Active: active,
+@@ -575 +606 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
++	id, err := enrollment.CreateLocal(ctx, input, authgorm.CreateAccount)
+@@ -579,15 +610 @@ func (s *Service) CreateUser(ctx context.Context, username, email, password, dis
+-	displayName = strings.TrimSpace(displayName)
+-	if displayName == "" {
+-		displayName = strings.TrimSpace(username)
+-	}
+-	user := &User{
+-		Username:     username,
+-		Email:        email,
+-		DisplayName:  displayName,
+-		PasswordHash: string(hash),
+-		Active:       active,
+-	}
+-	if err := s.users.Create(ctx, user); err != nil {
+-		return nil, err
+-	}
+-	return user, nil
++	return s.users.ByIDFresh(ctx, id)
+@@ -1289,0 +1307 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1292,0 +1324 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1292,0 +1311 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1295,0 +1328 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1295,0 +1315 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1297,0 +1331 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1297,0 +1318 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1302,0 +1337 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1302,0 +1324 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1304,0 +1340 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1304,0 +1327 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1309,0 +1346 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1309,0 +1333 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1311,0 +1349 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1311,0 +1336 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1315,0 +1354 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1315,0 +1341 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1317,0 +1357 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1317,0 +1344 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1321 +1361 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1321 +1348 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 -	if err := s.sessions.Revoke(r.Context(), sessionID, time.Now().UTC()); err != nil {
 +	if err := s.sessionStore.Revoke(r.Context(), userID, sessionID); err != nil {
-@@ -1323,0 +1364 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1323,0 +1351 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +	s.sessions.invalidateSession(r.Context(), sessionID)
-@@ -1326,0 +1368 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1326,0 +1355 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1328,0 +1371 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1328,0 +1358 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1330,0 +1374 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1330,0 +1361 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1332,0 +1377 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
+@@ -1332,0 +1364 @@ func (s *Service) RevokeSession(r web.Context, sessionID string) (bool, error) {
 +
-@@ -1560 +1605 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+@@ -1352 +1384 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
+-	sessions, err := s.sessions.WithContext(r.Context()).ActiveByUserID(userID, time.Now().UTC())
++	sessions, err := s.sessionStore.ActiveForAccount(r.Context(), userID, time.Now().UTC())
+@@ -1358 +1390 @@ func (s *Service) Sessions(r web.Context) ([]TokenSession, error) {
+-		out = append(out, sanitizeSession(&sessions[i], currentSessionID))
++		out = append(out, sanitizeSession((*AuthSession)(&sessions[i]), currentSessionID))
+@@ -1534 +1566,2 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-	if user, err := s.userFromAccessCookie(r); err == nil {
++	user, err := s.userFromAccessCookie(r)
++	if err == nil {
+@@ -1540 +1573,7 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-	user, _, err := s.handleRefreshSession(r, true, false)
++	if !errors.Is(err, ErrUnauthorized) {
++{{- if .Components.Metrics }}
++		s.noteAuthFlow("request_auth", "failed", "infrastructure_error", "na")
++{{- end }}
++		return nil, err
++	}
++	user, _, err = s.handleRefreshSession(r, true, false)
+@@ -1543 +1582,5 @@ func (s *Service) authenticateRequest(r web.Context) (*User, error) {
+-		s.noteAuthFlow("request_auth", "unauthorized", "invalid_session", "na")
++		if errors.Is(err, ErrUnauthorized) {
++			s.noteAuthFlow("request_auth", "unauthorized", "invalid_session", "na")
++		} else {
++			s.noteAuthFlow("request_auth", "failed", "infrastructure_error", "na")
++		}
+@@ -1560 +1603 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -	claims, err := s.parseAccessToken(cookie.Value)
 +	signer, err := s.accessSigner()
-@@ -1562 +1606,0 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+@@ -1562,2 +1605 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "invalid_access_token", nil, nil, nil, time.Now().UTC())
-@@ -1565 +1609 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-		return nil, ErrUnauthorized
++		return nil, err
+@@ -1565 +1607 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -	session, err := s.sessions.ByID(r.Context(), claims.SessionID)
 +	row, err := s.sessionStore.Authenticate(r.Context(), signer, cookie.Value)
-@@ -1567 +1611 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+@@ -1567,2 +1609,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_not_found", claims, nil, nil, time.Now().UTC())
+-		return nil, ErrUnauthorized
 +		s.logAuthRequestDebug(r, "access_cookie_rejected", "invalid_or_inactive_session", nil, nil, nil, time.Now().UTC())
-@@ -1569,0 +1614 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++		return nil, sessionAuthenticationError(err)
+@@ -1569,0 +1612 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 +	session := (*AuthSession)(&row)
-@@ -1571,13 +1616,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+@@ -1571,13 +1614,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
 -	if session.RevokedAt != nil {
 -		s.logAuthRequestDebug(r, "access_cookie_rejected", "session_revoked", claims, session, nil, now)
 -		return nil, ErrUnauthorized
@@ -139,22 +811,40 @@ index 2f9f2343c..4b8d42a12 100644
 -	}
 -	user, err := s.users.ByIDProfile(r.Context(), claims.UserID)
 +	claims := &accessClaims{AccountID: row.UserID, SessionID: row.ID}
-+	user, err := s.users.ByIDProfile(r.Context(), row.UserID)
-@@ -1588 +1622 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
++	user, err := s.eligibleUser(r.Context(), row.UserID)
+@@ -1585,7 +1617,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_not_found", claims, session, nil, now)
+-		return nil, ErrUnauthorized
+-	}
 -	active, err := s.users.Active(r.Context(), claims.UserID)
-+	active, err := s.users.Active(r.Context(), claims.AccountID)
-@@ -1608 +1642,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if err != nil {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_not_found", claims, session, nil, now)
+-		return nil, ErrUnauthorized
++		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_unavailable", claims, session, nil, now)
++		return nil, err
+@@ -1593,3 +1620,2 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	if !active {
+-		s.logAuthRequestDebug(r, "access_cookie_rejected", "user_inactive", claims, session, user, now)
+-		return nil, ErrUnauthorized
++	if err := s.persistRequestLastSeen(r.Context(), user, session, now); err != nil {
++		return nil, err
+@@ -1597,2 +1622,0 @@ func (s *Service) userFromAccessCookie(r web.Context) (*User, error) {
+-	user.Active = active
+-	s.persistRequestLastSeen(r.Context(), user, session, now)
+@@ -1608 +1632,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -	sessionID, secret, err := parseRefreshToken(cookie.Value)
 +	refresh, err := authsession.ParseRefreshToken(cookie.Value)
 +	sessionID := refresh.SessionID()
-@@ -1613 +1648 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1613 +1638 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -	session, err := s.sessions.ByIDFresh(r.Context(), sessionID)
 +	row, err := s.sessionStore.Active(r.Context(), sessionID)
-@@ -1615 +1649,0 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1615,2 +1640 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_not_found", &accessClaims{SessionID: sessionID}, nil, nil, time.Now().UTC())
-@@ -1617,0 +1652 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-		return nil, nil, "", false, ErrUnauthorized
++		return nil, nil, "", false, sessionAuthenticationError(err)
+@@ -1617,0 +1642 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 +	session := (*AuthSession)(&row)
-@@ -1619,14 +1654,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1619,20 +1644,3 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -	if session.RevokedAt != nil {
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "session_revoked", &accessClaims{SessionID: sessionID}, session, nil, now)
 -		return nil, nil, "", false, ErrUnauthorized
@@ -169,49 +859,84 @@ index 2f9f2343c..4b8d42a12 100644
 -	}
 -	if hashRefreshSecret(secret) != session.RefreshTokenHash {
 -		if allowReplay && s.allowRefreshGraceReplay(session, r.Request().UserAgent(), r.RealIP(), now) {
+-			user, err := s.users.ByIDProfile(r.Context(), session.UserID)
+-			if err != nil {
+-				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
+-				return nil, nil, "", false, ErrUnauthorized
+-			}
+-			active, err := s.users.Active(r.Context(), session.UserID)
 +	if !refresh.Matches(session.RefreshTokenHash) {
 +		if allowReplay && s.previousRefresh[refreshSlot(sessionID)] == (previousRefresh{refresh.Digest(), session.RefreshTokenHash}) && s.allowRefreshGraceReplay(session, r.Request().UserAgent(), r.RealIP(), now) {
-@@ -1635 +1658 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
++			user, err := s.eligibleUser(r.Context(), session.UserID)
+@@ -1640,6 +1648 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
-+				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1640 +1663 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
--				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
-+				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1644 +1667 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-				return nil, nil, "", false, ErrUnauthorized
+-			}
+-			if !active {
 -				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
-+				s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
-@@ -1648 +1671 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-				return nil, nil, "", false, ErrUnauthorized
++				return nil, nil, "", false, err
+@@ -1647,2 +1650 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-			user.Active = active
 -			s.logAuthRequestDebug(r, "refresh_cookie_recovered", "refresh_hash_mismatch_grace", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
 +			s.logAuthRequestDebug(r, "refresh_cookie_recovered", "refresh_hash_mismatch_grace", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
-@@ -1656 +1679 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+@@ -1654 +1656 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	user, err := s.users.ByIDProfile(r.Context(), session.UserID)
++	user, err := s.eligibleUser(r.Context(), session.UserID)
+@@ -1656,2 +1658,10 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
 -		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
-+		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1661 +1684 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
--		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
-+		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, nil, now)
-@@ -1665 +1688 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
--		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
-+		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, AccountID: session.UserID}, session, user, now)
-@@ -1669 +1692 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
--	return user, session, secret, true, nil
+-		return nil, nil, "", false, ErrUnauthorized
++		return nil, nil, "", false, err
++	}
 +	return user, session, refresh.Encode(), true, nil
-@@ -1677 +1700 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
++}
++
++// eligibleUser reads account eligibility and the safe profile in one authoritative query.
++func (s *Service) eligibleUser(ctx context.Context, id int64) (*User, error) {
++	user, err := s.users.ByIDProfileFresh(ctx, id)
++	if errors.Is(err, gorm.ErrRecordNotFound) {
++		return nil, ErrUnauthorized
+@@ -1659 +1668,0 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	active, err := s.users.Active(r.Context(), session.UserID)
+@@ -1661,2 +1670 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_not_found", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, nil, now)
+-		return nil, nil, "", false, ErrUnauthorized
++		return nil, err
+@@ -1664,3 +1672,2 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	if !active {
+-		s.logAuthRequestDebug(r, "refresh_cookie_rejected", "user_inactive", &accessClaims{SessionID: sessionID, UserID: session.UserID}, session, user, now)
+-		return nil, nil, "", false, ErrUnauthorized
++	if !user.Active {
++		return nil, ErrUnauthorized
+@@ -1668,2 +1675,9 @@ func (s *Service) authenticateRefreshSession(r web.Context, allowReplay bool) (*
+-	user.Active = active
+-	return user, session, secret, true, nil
++	return user, nil
++}
++
++// sessionAuthenticationError preserves operational failures for retryable HTTP responses.
++func sessionAuthenticationError(err error) error {
++	if errors.Is(err, gormsession.ErrInactive) || errors.Is(err, authsession.ErrInvalidAccess) {
++		return ErrUnauthorized
++	}
++	return err
+@@ -1677 +1691 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
 -	sessionID, _, err := parseRefreshToken(cookie.Value)
 +	refresh, err := authsession.ParseRefreshToken(cookie.Value)
-@@ -1681 +1704 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
+@@ -1681 +1695 @@ func (s *Service) refreshCookieSessionID(r web.Context) (string, error) {
 -	return sessionID, nil
 +	return refresh.SessionID(), nil
-@@ -1685,3 +1708,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+@@ -1685,3 +1699,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -	sessionID, err := randomToken(24)
 -	if err != nil {
 -		return SessionTokens{}, err
 +	ttl := s.refreshTTL()
 +	if remember {
 +		ttl = s.rememberSessionTTL()
-@@ -1689 +1712 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+@@ -1689 +1703 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -	refreshSecret, err := randomToken(32)
 +	row, refresh, err := s.sessionStore.Create(ctx, user.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(userAgent), IPAddress: normalizeIPAddress(ipAddress)})
-@@ -1693,18 +1716 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+@@ -1693,18 +1707 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -	now := time.Now().UTC()
 -	sessionTTL := s.refreshTTL()
 -	if remember {
@@ -231,16 +956,18 @@ index 2f9f2343c..4b8d42a12 100644
 -	}
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
 +	return s.buildTokenPairForSession(user, (*AuthSession)(&row), refresh.Encode())
-@@ -1713,2 +1719,3 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
+@@ -1713,2 +1710,8 @@ func (s *Service) issueSession(ctx context.Context, user *User, remember bool, u
 -func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session *AuthSession, userAgent, ipAddress string) (SessionTokens, error) {
 -	refreshSecret, err := randomToken(32)
 +// rotateRefreshSession publishes cookies only for the winner of the database comparison.
 +func (s *Service) rotateRefreshSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
 +	current, err := authsession.ParseRefreshToken(credential)
-@@ -1716 +1723 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
--		return SessionTokens{}, err
++	if err != nil {
 +		return SessionTokens{}, ErrUnauthorized
-@@ -1718,8 +1725,5 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++	}
++	// Sign before rotating so configuration errors cannot consume the browser credential.
++	tokens, err := s.issueAccessForSession(user, row)
+@@ -1718,8 +1721,5 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -	now := time.Now().UTC()
 -	session.RefreshTokenHash = hashRefreshSecret(refreshSecret)
 -	session.RefreshRotatedAt = &now
@@ -254,13 +981,15 @@ index 2f9f2343c..4b8d42a12 100644
 +		return SessionTokens{}, ErrUnauthorized
 +	}
 +	if err != nil {
-@@ -1728 +1732,4 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
+@@ -1728 +1728,6 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
 +	s.previousRefresh[refreshSlot(row.ID)] = previousRefresh{current.Digest(), next.Digest()}
 +	row.ExpiresAt = expires
 +	s.sessions.invalidateSession(ctx, row.ID)
-+	return s.buildTokenPairForSession(user, row, next.Encode())
-@@ -1731,7 +1738,11 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
++	tokens.RefreshToken = next.Encode()
++	tokens.RefreshExpiresAt = expires
++	return tokens, nil
+@@ -1731,7 +1736,11 @@ func (s *Service) rotateRefreshSession(ctx context.Context, user *User, session
 -func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, session *AuthSession, refreshSecret, userAgent, ipAddress string) (SessionTokens, error) {
 -	now := time.Now().UTC()
 -	session.ExpiresAt = now.Add(s.refreshTTL())
@@ -268,8 +997,8 @@ index 2f9f2343c..4b8d42a12 100644
 -	session.UserAgent = strings.TrimSpace(userAgent)
 -	session.IPAddress = normalizeIPAddress(ipAddress)
 -	if err := s.sessions.Save(ctx, session); err != nil {
-+// issueTokenPairForSession renews a current credential without overwriting a concurrent rotation.
-+func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
++// renewAccessForSession renews server expiry without reissuing the browser refresh cookie.
++func (s *Service) renewAccessForSession(ctx context.Context, user *User, row *AuthSession, credential, userAgent, ipAddress string) (SessionTokens, error) {
 +	current, err := authsession.ParseRefreshToken(credential)
 +	if err != nil {
 +		return SessionTokens{}, ErrUnauthorized
@@ -279,27 +1008,47 @@ index 2f9f2343c..4b8d42a12 100644
 +		return SessionTokens{}, ErrUnauthorized
 +	}
 +	if err != nil {
-@@ -1740 +1751,3 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
+@@ -1740 +1749,6 @@ func (s *Service) issueTokenPairForSession(ctx context.Context, user *User, sess
 -	return s.buildTokenPairForSession(user, session, refreshSecret)
 +	row.ExpiresAt = expires
 +	s.sessions.invalidateSession(ctx, row.ID)
-+	return s.buildTokenPairForSession(user, row, credential)
-@@ -1762,0 +1776,5 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
++	// Recovery preserves the browser's refresh credential. Reissuing it could
++	// overwrite a newer credential from a concurrent explicit rotation. Its cookie
++	// expiry stays fixed until explicit refresh, while the server session slides.
++	return s.issueAccessForSession(user, row)
+@@ -1762,0 +1777,5 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
 +	return &s.refreshLocks[refreshSlot(sessionID)]
 +}
 +
 +// refreshSlot keeps the predecessor proof under the same lock as its session.
 +func refreshSlot(sessionID string) int {
-@@ -1764 +1782 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
+@@ -1764 +1783 @@ func (s *Service) refreshSessionMutex(sessionID string) *sync.Mutex {
 -	return &s.refreshLocks[int(sum[0])%len(s.refreshLocks)]
 +	return int(sum[0]) % refreshSessionLockStripes
-@@ -1768 +1786 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
+@@ -1768 +1787 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
 -	if session == nil || session.LastSeenAt == nil {
 +	if session == nil || session.RefreshRotatedAt == nil {
-@@ -1771 +1789 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
+@@ -1771 +1790 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
 -	if now.UTC().Sub(session.LastSeenAt.UTC()) > refreshReplayGraceWindow {
 +	if now.UTC().Sub(session.RefreshRotatedAt.UTC()) > refreshReplayGraceWindow {
-@@ -1808,12 +1825,0 @@ func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bo
+@@ -1783 +1802,2 @@ func (s *Service) allowRefreshGraceReplay(session *AuthSession, userAgent, ipAdd
+-func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, session *AuthSession, now time.Time) {
++// persistRequestLastSeen keeps the authoritative idle deadline ahead of active requests.
++func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, session *AuthSession, now time.Time) error {
+@@ -1788,2 +1808,8 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
+-		if s.shouldPersistLastSeen(previousSessionSeenAt, now) {
+-			_ = s.sessions.PersistLastSeen(ctx, session.ID, now)
++		interval := lastSeenWriteInterval
++		if idleTTL := s.sessionIdleTTL(); idleTTL > 0 && idleTTL/2 < interval {
++			interval = idleTTL / 2
++		}
++		if previousSessionSeenAt == nil || now.Sub(previousSessionSeenAt.UTC()) >= interval {
++			if err := s.sessions.PersistLastSeen(ctx, session.ID, now); err != nil {
++				return err
++			}
+@@ -1798,0 +1825 @@ func (s *Service) persistRequestLastSeen(ctx context.Context, user *User, sessio
++	return nil
+@@ -1808,12 +1834,0 @@ func (s *Service) shouldPersistLastSeen(lastSeenAt *time.Time, now time.Time) bo
 -func (s *Service) sessionIdleExpired(session *AuthSession, now time.Time) bool {
 -	idleTTL := s.sessionIdleTTL()
 -	if idleTTL <= 0 {
@@ -312,26 +1061,26 @@ index 2f9f2343c..4b8d42a12 100644
 -	return !reference.Add(idleTTL).After(now.UTC())
 -}
 -
-@@ -1872,2 +1878,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1872,2 +1887,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -		if claims.UserID != 0 {
 -			event = event.Int64("user_id", claims.UserID)
 +		if claims.AccountID != 0 {
 +			event = event.Int64("user_id", claims.AccountID)
-@@ -1875,2 +1881,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1875,2 +1890,2 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -		if claims.ExpiresAt != nil {
 -			expiresAt := claims.ExpiresAt.Time.UTC()
 +		if !claims.ExpiresAt.IsZero() {
 +			expiresAt := claims.ExpiresAt.UTC()
-@@ -1917 +1923 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
+@@ -1917 +1932 @@ func (s *Service) logAuthRequestDebug(r web.Context, outcome, reason string, cla
 -func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshSecret string) (SessionTokens, error) {
 +func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, refreshCredential string) (SessionTokens, error) {
-@@ -1922 +1928 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
+@@ -1922 +1937 @@ func (s *Service) buildTokenPairForSession(user *User, session *AuthSession, ref
 -	tokens.RefreshToken = buildRefreshToken(session.ID, refreshSecret)
 +	tokens.RefreshToken = refreshCredential
-@@ -1927 +1933 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1927 +1942 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	jwtSecret, err := s.jwtSecret()
 +	tokens, err := s.accessSigner()
-@@ -1931,12 +1937,2 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1931,12 +1946,2 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	accessExpiresAt := time.Now().UTC().Add(s.accessTTL())
 -	token := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims{
 -		UserID:    user.ID,
@@ -346,7 +1095,7 @@ index 2f9f2343c..4b8d42a12 100644
 -	accessToken, err := token.SignedString([]byte(jwtSecret))
 +	expires := time.Now().UTC().Add(s.accessTTL())
 +	access, err := tokens.Sign(authsession.Access{AccountID: user.ID, SessionID: session.ID, Username: user.Username, ExpiresAt: expires})
-@@ -1946,6 +1942,10 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
+@@ -1946,6 +1951,10 @@ func (s *Service) issueAccessForSession(user *User, session *AuthSession) (Sessi
 -	return SessionTokens{
 -		AccessToken:      accessToken,
 -		AccessExpiresAt:  accessExpiresAt,
@@ -363,10 +1112,10 @@ index 2f9f2343c..4b8d42a12 100644
 +		return nil, err
 +	}
 +	return authsession.NewAccessTokens([]byte(secret))
-@@ -1955 +1955 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1955 +1964 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	jwtSecret, err := s.jwtSecret()
 +	tokens, err := s.accessSigner()
-@@ -1959,8 +1959,2 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1959,8 +1968,2 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	claims := &accessClaims{}
 -	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (any, error) {
 -		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -377,19 +1126,66 @@ index 2f9f2343c..4b8d42a12 100644
 -	if err != nil || !token.Valid {
 +	claims, err := tokens.Verify(raw)
 +	if err != nil {
-@@ -1969 +1963 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
+@@ -1969 +1972 @@ func (s *Service) parseAccessToken(raw string) (*accessClaims, error) {
 -	return claims, nil
 +	return &claims, nil
-@@ -1974 +1968 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1974 +1977 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -		sessionID, _, err := parseRefreshToken(cookie.Value)
 +		refresh, err := authsession.ParseRefreshToken(cookie.Value)
-@@ -1976 +1970 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
+@@ -1976 +1979 @@ func (s *Service) sessionIDFromRequest(r web.Context) string {
 -			return sessionID
 +			return refresh.SessionID()
-@@ -1990 +1984 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
+@@ -1990 +1993 @@ func (s *Service) userIDFromRequest(r web.Context) int64 {
 -			return claims.UserID
 +			return claims.AccountID
-@@ -2201,16 +2194,0 @@ func hashOpaqueToken(secret string) string {
+@@ -2150,18 +2153,6 @@ func parseBoolEnv(key string, fallback bool) bool {
+-func (s *Service) validatePassword(password string) error {
+-	reasons := make([]string, 0, 5)
+-	if minLength := s.passwordMinLength(); minLength > 0 && utf8.RuneCountInString(password) < minLength {
+-		reasons = append(reasons, fmt.Sprintf("be at least %d characters", minLength))
+-	}
+-
+-	var hasUpper, hasLower, hasNumber, hasSymbol bool
+-	for _, r := range password {
+-		switch {
+-		case unicode.IsUpper(r):
+-			hasUpper = true
+-		case unicode.IsLower(r):
+-			hasLower = true
+-		case unicode.IsNumber(r):
+-			hasNumber = true
+-		case unicode.IsPunct(r) || unicode.IsSymbol(r):
+-			hasSymbol = true
+-		}
++// passwordPolicy translates the App's configured rules into the module policy for all local credentials.
++func (s *Service) passwordPolicy() authcore.PasswordPolicy {
++	return authcore.PasswordPolicy{
++		MinLength: s.passwordMinLength(), RequireUpper: s.passwordRequireUpper(),
++		RequireLower: s.passwordRequireLower(), RequireNumber: s.passwordRequireNumber(),
++		RequireSymbol: s.passwordRequireSymbol(),
+@@ -2168,0 +2160 @@ func (s *Service) validatePassword(password string) error {
++}
+@@ -2170,16 +2162,3 @@ func (s *Service) validatePassword(password string) error {
+-	if s.passwordRequireUpper() && !hasUpper {
+-		reasons = append(reasons, "include an uppercase letter")
+-	}
+-	if s.passwordRequireLower() && !hasLower {
+-		reasons = append(reasons, "include a lowercase letter")
+-	}
+-	if s.passwordRequireNumber() && !hasNumber {
+-		reasons = append(reasons, "include a number")
+-	}
+-	if s.passwordRequireSymbol() && !hasSymbol {
+-		reasons = append(reasons, "include a symbol")
+-	}
+-	if len(reasons) > 0 {
+-		return weakPasswordError("password must " + strings.Join(reasons, ", "))
+-	}
+-	return nil
++// validatePassword applies the same policy to credential replacements and enrollment.
++func (s *Service) validatePassword(password string) error {
++	return s.passwordPolicy().Validate(password)
+@@ -2201,16 +2179,0 @@ func hashOpaqueToken(secret string) string {
 -func hashRefreshSecret(secret string) string {
 -	return hashOpaqueToken(secret)
 -}
@@ -407,7 +1203,7 @@ index 2f9f2343c..4b8d42a12 100644
 -}
 -
 diff --git a/templates/internal/auth/service_integration_test.go.tmpl b/templates/internal/auth/service_integration_test.go.tmpl
-index 087001a3f..e21cf7a5a 100644
+index 087001a3f906200163db5fb2671019c952b5acf6..0d5ad6a62e6c44ab61b752466267ca35f4ab8e80 100644
 --- a/templates/internal/auth/service_integration_test.go.tmpl
 +++ b/templates/internal/auth/service_integration_test.go.tmpl
 @@ -2595 +2595 @@ func TestRequireAuthSkipsLastSeenWriteWhenFreshIntegration(t *testing.T) {
@@ -425,3 +1221,440 @@ index 087001a3f..e21cf7a5a 100644
 -		t.Fatalf("cached access auth status = %d, want %d\nbody:\n%s", rec.Code, http.StatusOK, rec.Body.String())
 +	if rec.Code != http.StatusUnauthorized {
 +		t.Fatalf("cached access auth status = %d, want %d\nbody:\n%s", rec.Code, http.StatusUnauthorized, rec.Body.String())
+@@ -2790,0 +2790,12 @@ func TestRequireAuthKeepsSessionAliveWhenIdleTTLIsShortIntegration(t *testing.T)
++	// Continue beyond the initial idle deadline to exercise persisted keepalive.
++	for request := 0; request < 4; request++ {
++		time.Sleep(200 * time.Millisecond)
++		rec := h.doJSON(http.MethodGet, "/hello", nil, handler, nil, []*http.Cookie{
++			{Name: AccessCookieName, Value: tokens.AccessToken},
++			{Name: RefreshCookieName, Value: tokens.RefreshToken},
++		})
++		if rec.Code != http.StatusOK {
++			t.Fatalf("continued keepalive %d status = %d: %s", request, rec.Code, rec.Body.String())
++		}
++	}
++
+@@ -2980 +2991 @@ func TestRefreshRejectsIdleExpiredSessionIntegration(t *testing.T) {
+-func TestRequireAuthUsesCachedUserForAccessCookieIntegration(t *testing.T) {
++func TestRequireAuthUsesFreshProfileForAccessCookieIntegration(t *testing.T) {
+@@ -2994 +3005 @@ func TestRequireAuthUsesCachedUserForAccessCookieIntegration(t *testing.T) {
+-	cachedUser, err := h.users.ByID(context.Background(), user.ID)
++	_, err = h.users.ByID(context.Background(), user.ID)
+@@ -3038,2 +3049,2 @@ func TestRequireAuthUsesCachedUserForAccessCookieIntegration(t *testing.T) {
+-	if got := payload["display_name"]; got != cachedUser.DisplayName {
+-		t.Fatalf("display_name = %v, want cached value %q", got, cachedUser.DisplayName)
++	if got := payload["display_name"]; got != "Changed In DB" {
++		t.Fatalf("display_name = %v, want fresh value %q", got, "Changed In DB")
+@@ -3043 +3054 @@ func TestRequireAuthUsesCachedUserForAccessCookieIntegration(t *testing.T) {
+-func TestRequireAuthRefreshFallbackUsesCachedUserIntegration(t *testing.T) {
++func TestRequireAuthRefreshFallbackUsesFreshProfileIntegration(t *testing.T) {
+@@ -3060 +3071 @@ func TestRequireAuthRefreshFallbackUsesCachedUserIntegration(t *testing.T) {
+-	cachedUser, err := h.users.ByID(context.Background(), user.ID)
++	_, err = h.users.ByID(context.Background(), user.ID)
+@@ -3106,2 +3117,2 @@ func TestRequireAuthRefreshFallbackUsesCachedUserIntegration(t *testing.T) {
+-	if got := payload["display_name"]; got != cachedUser.DisplayName {
+-		t.Fatalf("display_name = %v, want cached value %q", got, cachedUser.DisplayName)
++	if got := payload["display_name"]; got != "Changed In DB" {
++		t.Fatalf("display_name = %v, want fresh value %q", got, "Changed In DB")
+@@ -3327,2 +3338,2 @@ func TestRequireAuthAllowsRepeatedExpiredAccessCyclesIntegration(t *testing.T) {
+-		if updatedRefresh == nil || strings.TrimSpace(updatedRefresh.Value) == "" {
+-			t.Fatalf("cycle %d expected refresh cookie", cycle)
++		if updatedRefresh != nil {
++			t.Fatalf("cycle %d recovery reissued refresh cookie", cycle)
+@@ -3332 +3343 @@ func TestRequireAuthAllowsRepeatedExpiredAccessCyclesIntegration(t *testing.T) {
+-			{Name: RefreshCookieName, Value: updatedRefresh.Value},
++			{Name: RefreshCookieName, Value: tokens.RefreshToken},
+@@ -3502 +3513,4 @@ func TestRequireAuthStaleRefreshRecoveryDoesNotOverwriteRotatedRefreshCookieInte
+-	if nextRefresh == nil || strings.TrimSpace(nextRefresh.Value) == "" {
++	if nextRefresh != nil {
++		t.Fatal("protected recovery reissued the browser refresh cookie")
++	}
++	if nextAccess := h.cookie(nextRec, AccessCookieName); nextAccess == nil || strings.TrimSpace(nextAccess.Value) == "" {
+@@ -3666,0 +3681,8 @@ func TestUserRepoByIDProfileCachesDisplayPayloadWithoutSecurityFactsIntegration(
++	safeFresh, err := h.users.ByIDProfileFresh(context.Background(), user.ID)
++	if err != nil {
++		t.Fatalf("load authoritative safe profile: %v", err)
++	}
++	if !safeFresh.Active || safeFresh.PasswordHash != "" || safeFresh.LockedUntil != nil || safeFresh.FailedLoginAttempts != 0 {
++		t.Fatalf("authoritative safe profile includes unexpected security fields: active=%v password_present=%v", safeFresh.Active, safeFresh.PasswordHash != "")
++	}
++
+@@ -4463,0 +4486,269 @@ func (h authIntegrationHarness) cookie(rec *httptest.ResponseRecorder, name stri
++
++// TestAuthEligibilityIgnoresCachedSecurityStateIntegration rejects raw database changes immediately.
++func TestAuthEligibilityIgnoresCachedSecurityStateIntegration(t *testing.T) {
++	for _, path := range []string{"access", "recovery", "refresh", "replay"} {
++		for _, change := range []string{"inactive", "deleted"} {
++			t.Run(path+"/"+change, func(t *testing.T) {
++				h := newAuthIntegrationHarness(t)
++				user := h.createUser(t, authIntegrationUserInput{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true})
++				_, tokens, err := h.service.Authenticate(context.Background(), AuthenticateInput{Login: user.Username, Password: "Secret-pass"})
++				if err != nil {
++					t.Fatal(err)
++				}
++				if path == "replay" {
++					rotation := h.doJSON(http.MethodPost, "/auth/refresh", nil, h.controller.Refresh, nil, []*http.Cookie{
++						{Name: RefreshCookieName, Value: tokens.RefreshToken},
++					})
++					if rotation.Code != http.StatusOK {
++						t.Fatalf("prepare predecessor credential: %d: %s", rotation.Code, rotation.Body.String())
++					}
++				}
++				if active, err := h.users.Active(context.Background(), user.ID); err != nil || !active {
++					t.Fatalf("prime active cache: %v %v", active, err)
++				}
++				if _, err := h.users.ByIDProfile(context.Background(), user.ID); err != nil {
++					t.Fatal(err)
++				}
++				db, err := h.conns.Default()
++				if err != nil {
++					t.Fatal(err)
++				}
++				if change == "inactive" {
++					err = db.Model(&User{}).Where("id = ?", user.ID).Update("active", false).Error
++				} else {
++					err = db.Delete(&User{}, user.ID).Error
++				}
++				if err != nil {
++					t.Fatal(err)
++				}
++				cookies := []*http.Cookie{ {Name: RefreshCookieName, Value: tokens.RefreshToken}}
++				if path == "access" {
++					cookies = append(cookies, &http.Cookie{Name: AccessCookieName, Value: tokens.AccessToken})
++				}
++				handler := h.service.RequireAuth(func(r web.Context) error { t.Error("ineligible user reached handler"); return nil })
++				if path == "refresh" {
++					handler = h.controller.Refresh
++				}
++				rec := h.doJSON(http.MethodPost, "/auth/check", nil, handler, nil, cookies)
++				if rec.Code != http.StatusUnauthorized {
++					t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
++				}
++				if len(rec.Result().Cookies()) != 0 {
++					t.Fatal("rejected eligibility changed cookies")
++				}
++			})
++		}
++	}
++}
++
++// TestAuthOperationalFailuresPreserveCredentialsIntegration proves infrastructure failures remain retryable.
++func TestAuthOperationalFailuresPreserveCredentialsIntegration(t *testing.T) {
++	for _, path := range []string{"access", "recovery", "refresh", "replay"} {
++		for _, table := range []string{"users", "auth_sessions"} {
++			t.Run(path+"/"+table, func(t *testing.T) {
++				h := newAuthIntegrationHarness(t)
++				user := h.createUser(t, authIntegrationUserInput{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true})
++				_, tokens, err := h.service.Authenticate(context.Background(), AuthenticateInput{Login: user.Username, Password: "Secret-pass"})
++				if err != nil {
++					t.Fatal(err)
++				}
++				if path == "replay" {
++					rotation := h.doJSON(http.MethodPost, "/auth/refresh", nil, h.controller.Refresh, nil, []*http.Cookie{
++						{Name: RefreshCookieName, Value: tokens.RefreshToken},
++					})
++					if rotation.Code != http.StatusOK {
++						t.Fatalf("prepare predecessor credential: %d: %s", rotation.Code, rotation.Body.String())
++					}
++				}
++				db, err := h.conns.Default()
++				if err != nil {
++					t.Fatal(err)
++				}
++				queries := 0
++				if err := db.Callback().Query().Before("gorm:query").Register("test:auth_failure", func(tx *gorm.DB) {
++					if tx.Statement.Table == table {
++						queries++
++						tx.AddError(errors.New("private database failure"))
++					}
++				}); err != nil {
++					t.Fatal(err)
++				}
++				defer db.Callback().Query().Remove("test:auth_failure")
++				cookies := []*http.Cookie{ {Name: RefreshCookieName, Value: tokens.RefreshToken}}
++				if path == "access" {
++					cookies = append(cookies, &http.Cookie{Name: AccessCookieName, Value: tokens.AccessToken})
++				}
++				handler := h.service.RequireAuth(func(r web.Context) error { t.Error("failed auth reached handler"); return nil })
++				if path == "refresh" {
++					handler = h.controller.Refresh
++				}
++				rec := h.doJSON(http.MethodPost, "/auth/check", nil, handler, nil, cookies)
++				if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "private database failure") {
++					t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
++				}
++				if queries != 1 {
++					t.Fatalf("failed queries = %d, want 1 without fallback", queries)
++				}
++				if len(rec.Result().Cookies()) != 0 {
++					t.Fatal("operational failure changed cookies")
++				}
++			})
++		}
++	}
++}
++
++// TestRefreshAncillaryFailureDoesNotConsumeCredentialIntegration prevents activity writes from stranding refresh.
++func TestRefreshAncillaryFailureDoesNotConsumeCredentialIntegration(t *testing.T) {
++	h := newAuthIntegrationHarness(t)
++	user := h.createUser(t, authIntegrationUserInput{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true})
++	_, tokens, err := h.service.Authenticate(context.Background(), AuthenticateInput{Login: user.Username, Password: "Secret-pass"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	db, err := h.conns.Default()
++	if err != nil {
++		t.Fatal(err)
++	}
++	before, err := h.sessions.ByIDFresh(context.Background(), tokens.SessionID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := db.Callback().Update().Before("gorm:update").Register("test:activity_failure", func(tx *gorm.DB) {
++		if tx.Statement.Table == "users" {
++			tx.AddError(errors.New("private activity failure"))
++		}
++	}); err != nil {
++		t.Fatal(err)
++	}
++	defer db.Callback().Update().Remove("test:activity_failure")
++	cookies := []*http.Cookie{ {Name: RefreshCookieName, Value: tokens.RefreshToken}}
++	rec := h.doJSON(http.MethodPost, "/auth/refresh", nil, h.controller.Refresh, nil, cookies)
++	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "private activity failure") {
++		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
++	}
++	if len(rec.Result().Cookies()) != 0 {
++		t.Fatal("failed refresh changed cookies")
++	}
++	after, err := h.sessions.ByIDFresh(context.Background(), tokens.SessionID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if after.RefreshTokenHash != before.RefreshTokenHash {
++		t.Fatal("activity failure consumed refresh credential")
++	}
++	if err := db.Callback().Update().Remove("test:activity_failure"); err != nil {
++		t.Fatal(err)
++	}
++	retry := h.doJSON(http.MethodPost, "/auth/refresh", nil, h.controller.Refresh, nil, cookies)
++	if retry.Code != http.StatusOK {
++		t.Fatalf("retry status = %d: %s", retry.Code, retry.Body.String())
++	}
++	if cookie := h.cookie(retry, RefreshCookieName); cookie == nil || cookie.Value == tokens.RefreshToken {
++		t.Fatal("retry did not rotate refresh cookie")
++	}
++}
++
++// TestRecoveryResponseCannotOverwriteExplicitRotationIntegration models delayed browser response delivery.
++func TestRecoveryResponseCannotOverwriteExplicitRotationIntegration(t *testing.T) {
++	h := newAuthIntegrationHarness(t)
++	user := h.createUser(t, authIntegrationUserInput{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true})
++	_, tokens, err := h.service.Authenticate(context.Background(), AuthenticateInput{Login: user.Username, Password: "Secret-pass"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	cookies := []*http.Cookie{ {Name: RefreshCookieName, Value: tokens.RefreshToken}}
++	handler := h.service.RequireAuth(func(r web.Context) error { return r.JSON(http.StatusOK, map[string]any{"ok": true}) })
++	recovery := h.doJSON(http.MethodGet, "/hello", nil, handler, nil, cookies)
++	if recovery.Code != http.StatusOK {
++		t.Fatalf("recovery status = %d: %s", recovery.Code, recovery.Body.String())
++	}
++	rotation := h.doJSON(http.MethodPost, "/auth/refresh", nil, h.controller.Refresh, nil, cookies)
++	if rotation.Code != http.StatusOK {
++		t.Fatalf("rotation status = %d: %s", rotation.Code, rotation.Body.String())
++	}
++	rotated := h.cookie(rotation, RefreshCookieName)
++	if rotated == nil || rotated.Value == tokens.RefreshToken {
++		t.Fatal("explicit refresh did not publish new credential")
++	}
++	if h.cookie(recovery, AccessCookieName) == nil {
++		t.Fatal("recovery omitted access cookie")
++	}
++	// Applying the earlier response after rotation must leave the new refresh cookie intact.
++	if h.cookie(recovery, RefreshCookieName) != nil {
++		t.Fatal("delayed recovery response can overwrite rotated refresh cookie")
++	}
++}
++
++// TestRefreshSigningFailureDoesNotConsumeCredentialIntegration checks configuration before the rotation commits.
++func TestRefreshSigningFailureDoesNotConsumeCredentialIntegration(t *testing.T) {
++	h := newAuthIntegrationHarness(t)
++	user := h.createUser(t, authIntegrationUserInput{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true})
++	_, tokens, err := h.service.Authenticate(context.Background(), AuthenticateInput{Login: user.Username, Password: "Secret-pass"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	before, err := h.sessions.ByIDFresh(context.Background(), tokens.SessionID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("API_JWT_SECRET_KEY", "")
++	rec := h.doJSON(http.MethodPost, "/auth/refresh", nil, h.controller.Refresh, nil, []*http.Cookie{ {Name: RefreshCookieName, Value: tokens.RefreshToken}})
++	if rec.Code != http.StatusInternalServerError {
++		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
++	}
++	if len(rec.Result().Cookies()) != 0 {
++		t.Fatal("signing failure changed cookies")
++	}
++	after, err := h.sessions.ByIDFresh(context.Background(), tokens.SessionID)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if after.RefreshTokenHash != before.RefreshTokenHash {
++		t.Fatal("signing failure consumed refresh credential")
++	}
++}
++
++// TestAccessActivityFailurePreservesCredentialsIntegration requires a durable idle extension before accepting access.
++func TestAccessActivityFailurePreservesCredentialsIntegration(t *testing.T) {
++	t.Setenv("AUTH_SESSION_IDLE_TTL", "30m")
++	h := newAuthIntegrationHarness(t)
++	user := h.createUser(t, authIntegrationUserInput{Username: "alice", Email: "alice@example.com", Password: "Secret-pass", Active: true})
++	_, tokens, err := h.service.Authenticate(context.Background(), AuthenticateInput{Login: user.Username, Password: "Secret-pass"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	db, err := h.conns.Default()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := db.Model(&AuthSession{}).Where("id = ?", tokens.SessionID).Update("last_seen_at", time.Now().UTC().Add(-10*time.Minute)).Error; err != nil {
++		t.Fatal(err)
++	}
++	writes := 0
++	if err := db.Callback().Update().Before("gorm:update").Register("test:session_activity_failure", func(tx *gorm.DB) {
++		if tx.Statement.Table == "auth_sessions" {
++			writes++
++			tx.AddError(errors.New("private session activity failure"))
++		}
++	}); err != nil {
++		t.Fatal(err)
++	}
++	defer db.Callback().Update().Remove("test:session_activity_failure")
++	handler := h.service.RequireAuth(func(r web.Context) error {
++		t.Error("failed activity persistence reached handler")
++		return nil
++	})
++	rec := h.doJSON(http.MethodGet, "/hello", nil, handler, nil, []*http.Cookie{
++		{Name: AccessCookieName, Value: tokens.AccessToken},
++		{Name: RefreshCookieName, Value: tokens.RefreshToken},
++	})
++	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "private session activity failure") {
++		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
++	}
++	if writes != 1 {
++		t.Fatalf("activity writes = %d, want 1 without fallback", writes)
++	}
++	if len(rec.Result().Cookies()) != 0 {
++		t.Fatal("activity failure changed cookies")
++	}
++}
+diff --git a/templates/internal/auth/session.go.tmpl b/templates/internal/auth/session.go.tmpl
+index 1ff21f5d394348dc257c35bd7d569e1dc1826f2d..b5674941a3b9633140a825c295cfe44a49c2bc9f 100644
+--- a/templates/internal/auth/session.go.tmpl
++++ b/templates/internal/auth/session.go.tmpl
+@@ -7,0 +8 @@ import (
++	"github.com/goforj/auth/session/gormsession"
+@@ -39,0 +41 @@ type AuthSessionRepo struct {
++	store *gormsession.Store
+@@ -61,0 +64 @@ func NewAuthSessionRepo(db *database.Connections, cacheStore *cache.Cache) *Auth
++		store: gormsession.New(db.Default, 0),
+@@ -113 +116,5 @@ func (r *AuthSessionRepo) ActiveByUserID(userID int64, now time.Time) ([]AuthSes
+-	conn, err := r.connection()
++	ctx := r.ctx
++	if ctx == nil {
++		ctx = context.Background()
++	}
++	rows, err := r.store.ActiveForAccount(ctx, userID, now)
+@@ -117,6 +124,3 @@ func (r *AuthSessionRepo) ActiveByUserID(userID int64, now time.Time) ([]AuthSes
+-	var sessions []AuthSession
+-	if err := conn.
+-		Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, now.UTC()).
+-		Order("created_at DESC").
+-		Find(&sessions).Error; err != nil {
+-		return nil, err
++	sessions := make([]AuthSession, len(rows))
++	for i := range rows {
++		sessions[i] = AuthSession(rows[i])
+@@ -191,19 +195 @@ func (r *AuthSessionRepo) RevokeAllForUser(ctx context.Context, userID int64, re
+-	conn, err := r.WithContext(ctx).connection()
+-	if err != nil {
+-		return err
+-	}
+-	activeSessions, err := r.ActiveByUserID(userID, revokedAt)
+-	if err != nil {
+-		return err
+-	}
+-	if err := conn.Model(&AuthSession{}).
+-		Where("user_id = ? AND revoked_at IS NULL", userID).
+-		Updates(map[string]any{
+-			"revoked_at":   revokedAt.UTC(),
+-			"updated_at":   revokedAt.UTC(),
+-			"last_seen_at": revokedAt.UTC(),
+-		}).Error; err != nil {
+-		return err
+-	}
+-	r.invalidateSessions(ctx, activeSessions)
+-	return nil
++	return r.RevokeAllForUserExcept(ctx, userID, "", revokedAt)
+@@ -212 +198 @@ func (r *AuthSessionRepo) RevokeAllForUser(ctx context.Context, userID int64, re
+-// RevokeAllForUserExcept marks every active session for the user as revoked except one.
++// RevokeAllForUserExcept preserves the chosen session during an authenticated password change.
+@@ -214 +200 @@ func (r *AuthSessionRepo) RevokeAllForUserExcept(ctx context.Context, userID int
+-	conn, err := r.WithContext(ctx).connection()
++	sessions, err := r.WithContext(ctx).ActiveByUserID(userID, revokedAt)
+@@ -218,2 +204 @@ func (r *AuthSessionRepo) RevokeAllForUserExcept(ctx context.Context, userID int
+-	activeSessions, err := r.ActiveByUserID(userID, revokedAt)
+-	if err != nil {
++	if err := r.store.RevokeForAccount(ctx, userID, keepID, revokedAt); err != nil {
+@@ -222,13 +207,4 @@ func (r *AuthSessionRepo) RevokeAllForUserExcept(ctx context.Context, userID int
+-	if err := conn.Model(&AuthSession{}).
+-		Where("user_id = ? AND id <> ? AND revoked_at IS NULL", userID, keepID).
+-		Updates(map[string]any{
+-			"revoked_at":   revokedAt.UTC(),
+-			"updated_at":   revokedAt.UTC(),
+-			"last_seen_at": revokedAt.UTC(),
+-		}).Error; err != nil {
+-		return err
+-	}
+-	filtered := make([]AuthSession, 0, len(activeSessions))
+-	for i := range activeSessions {
+-		if activeSessions[i].ID == keepID {
+-			continue
++	revoked := sessions[:0]
++	for _, session := range sessions {
++		if session.ID != keepID {
++			revoked = append(revoked, session)
+@@ -236 +211,0 @@ func (r *AuthSessionRepo) RevokeAllForUserExcept(ctx context.Context, userID int
+-		filtered = append(filtered, activeSessions[i])
+@@ -238 +213 @@ func (r *AuthSessionRepo) RevokeAllForUserExcept(ctx context.Context, userID int
+-	r.invalidateSessions(ctx, filtered)
++	r.invalidateSessions(ctx, revoked)
+@@ -255,3 +230,3 @@ func (r *AuthSessionRepo) CleanupExpired(ctx context.Context, now time.Time) (in
+-	result := conn.Where("expires_at <= ?", now.UTC()).Delete(&AuthSession{})
+-	if result.Error != nil {
+-		return 0, result.Error
++	removed, err := r.store.DeleteExpired(ctx, now)
++	if err != nil {
++		return 0, err
+@@ -260 +235 @@ func (r *AuthSessionRepo) CleanupExpired(ctx context.Context, now time.Time) (in
+-	return result.RowsAffected, nil
++	return removed, nil
+diff --git a/templates/internal/auth/user.go.tmpl b/templates/internal/auth/user.go.tmpl
+index 060a182c401b5dbae6c20e7ec1c67e960b6cd1eb..0a0dc19f1e295e737b02779c25e78104b3276345 100644
+--- a/templates/internal/auth/user.go.tmpl
++++ b/templates/internal/auth/user.go.tmpl
+@@ -139 +139,7 @@ func (r *UserRepo) ByIDProfile(ctx context.Context, id int64) (*User, error) {
+-	return r.ByIDProfileFresh(ctx, id)
++	user, err := r.ByIDProfileFresh(ctx, id)
++	if err != nil {
++		return nil, err
++	}
++	// Cached profiles deliberately omit security state, including on a cache miss.
++	user.Active = false
++	return user, nil
+@@ -158 +164 @@ func (r *UserRepo) ByIDFresh(ctx context.Context, id int64) (*User, error) {
+-// ByIDProfileFresh loads a user profile payload directly from the database.
++// ByIDProfileFresh loads the current profile and eligibility without credentials from the database.
+@@ -167,0 +174 @@ func (r *UserRepo) ByIDProfileFresh(ctx context.Context, id int64) (*User, error
++			"active",

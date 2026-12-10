@@ -25,9 +25,20 @@ cd "$trial_dir/framework"
 git apply --unidiff-zero "$auth_dir/integration/session-integration.patch"
 go build -o "$trial_dir/forj-private" ./cmd/forj
 cd "$trial_dir/project"
-go mod edit -require=github.com/goforj/auth@v0.0.0 -replace="github.com/goforj/auth=$auth_dir"
+# A Project with an existing config continues to render and build the legacy implementation.
+"$trial_dir/forj-private" render
+if go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/session/gormsession; then
+  echo "The default render unexpectedly adopted the private module" >&2
+  exit 1
+fi
+awk '/^render:$/ { print; print "  auth_module: true"; next } { print }' .goforj.yml > .goforj.yml.next
+mv .goforj.yml.next .goforj.yml
+go mod edit -replace="github.com/goforj/auth=$auth_dir"
 "$trial_dir/forj-private" render
 "$trial_dir/forj-private" build
 go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/session/gormsession
 go test -tags=integration,sqlite ./internal/auth -count=1
 node "$auth_dir/integration/browser.cjs" "$PWD" "$trial_dir/original" "$PWD/bin/app"
+if [ "${AUTH_VERIFY_MODULE_PINS:-0}" = 1 ]; then
+  "$auth_dir/integration/module-pin.sh" "$PWD"
+fi

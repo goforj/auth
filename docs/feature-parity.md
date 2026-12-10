@@ -27,6 +27,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [ ] Mount the default browser routes and replace one handler. Preserve cookies, error payloads, route-specific middleware, public profile shape, and the existing current-user facade. Handlers can read a principal from standard Go context.
 - [ ] Prove bootstrap, operator commands, cleanup scheduling, route listing, OpenAPI, starter UI, and metrics in the private generated integration.
 - [ ] Adopt a stock legacy Project explicitly. Preserve edited and unknown-baseline files. Record forward migration inputs, grant invalidation rules, deployment order, and rollback compatibility.
-- [ ] Change the module pin without rendering auth source. Rerender a customized Project and preserve its model, migration history, branded delivery, and local module replacement.
+- [x] Change only the remote module pin and observe corrected account creation behavior with identical generated Go source. [Module pin test](../integration/module-pin.sh)
+- [ ] Rerender a customized Project and preserve its model, migration history, branded delivery, and local module replacement together.
 - [ ] Validate baseline and OAuth-enabled compositions on each supported database. Exercise the largest supported multi-App composition against shared and independent databases with explicit migration ownership.
 - [ ] Complete independent API, storage, security, and adoption reviews and close their correctness findings. Run the module suites, generated Project suites, executable examples, and CI against the final revision.
