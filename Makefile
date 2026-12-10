@@ -1,13 +1,13 @@
 .PHONY: test test-integration test-coverage vet generate check-generated
 
 test:
-	go test -race . ./session ./examples
+	go test -race . ./oauth ./session ./examples
 
 test-integration:
 	go test -race ./authgorm ./session/gormsession
 
 test-coverage:
-	go test -race -cover . ./session
+	go test -race -cover . ./oauth ./session
 	go test -race -cover ./authgorm ./session/gormsession
 
 vet:
