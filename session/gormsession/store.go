@@ -80,7 +80,12 @@ func (s *Store) Create(ctx context.Context, accountID int64, ttl time.Duration, 
 
 // live scopes both reads and conditional writes to the same eligibility rules.
 func (s *Store) live(ctx context.Context, db *gorm.DB, id string, now time.Time) *gorm.DB {
-	q := db.WithContext(ctx).Model(&Record{}).Where("id = ? AND revoked_at IS NULL AND expires_at > ?", id, now)
+	return s.activeRows(ctx, db, now).Where("id = ?", id)
+}
+
+// activeRows keeps listing and credential checks consistent at the absolute and idle boundaries.
+func (s *Store) activeRows(ctx context.Context, db *gorm.DB, now time.Time) *gorm.DB {
+	q := db.WithContext(ctx).Model(&Record{}).Where("revoked_at IS NULL AND expires_at > ?", now)
 	if s.idle > 0 {
 		q = q.Where("COALESCE(last_seen_at, created_at) > ?", now.Add(-s.idle))
 	}
@@ -146,6 +151,20 @@ func (s *Store) update(ctx context.Context, presented session.RefreshToken, ttl 
 		return time.Time{}, result.Error
 	}
 	if result.RowsAffected != 1 {
+		if next == nil && result.RowsAffected == 0 {
+			// MySQL reports zero changed rows for a matching renewal within the stored second.
+			// Rechecking eligibility gives that no-op renewal a current committed decision.
+			var row Record
+			err := s.live(ctx, db, presented.SessionID(), time.Now().UTC()).
+				Where("refresh_token_hash = ?", presented.Digest()).Take(&row).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return time.Time{}, ErrInactive
+			}
+			if err != nil {
+				return time.Time{}, err
+			}
+			return row.ExpiresAt, nil
+		}
 		return time.Time{}, ErrInactive
 	}
 	return expires, nil

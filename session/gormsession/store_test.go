@@ -244,3 +244,41 @@ func TestEntropyFailure(t *testing.T) {
 		t.Fatal("rotation changed state on entropy failure")
 	}
 }
+
+// TestRenewUnchangedRows checks MySQL's changed-row semantics without requiring a server in unit tests.
+func TestRenewUnchangedRows(t *testing.T) {
+	ctx := context.Background()
+	db, store := openStore(t, filepath.Join(t.TempDir(), "sessions.db"), time.Hour)
+	row, token, err := store.Create(ctx, 1, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Update().After("gorm:update").Register("test:unchanged", func(tx *gorm.DB) {
+		tx.RowsAffected = 0
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expires, err := store.Renew(ctx, token, time.Hour, gormsession.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := store.Active(ctx, row.ID)
+	if err != nil || !persisted.ExpiresAt.Equal(expires) {
+		t.Fatalf("renewal expiry %v, persisted %v: %v", expires, persisted.ExpiresAt, err)
+	}
+	if _, _, err := store.Rotate(ctx, token, time.Hour, gormsession.Client{}); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("rotation accepted zero changed rows: %v", err)
+	}
+	if _, err := store.Renew(ctx, token, time.Hour, gormsession.Client{}); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("renewal accepted stale digest: %v", err)
+	}
+	failure := errors.New("eligibility read failed")
+	if err := db.Callback().Query().Before("gorm:query").Register("test:read-failure", func(tx *gorm.DB) {
+		tx.AddError(failure)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Renew(ctx, token, time.Hour, gormsession.Client{}); !errors.Is(err, failure) {
+		t.Fatalf("renewal hid eligibility read error: %v", err)
+	}
+}

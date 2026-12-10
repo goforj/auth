@@ -10,7 +10,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 - [x] Race two running Apps using the same refresh credential, accept exactly one rotation, and reject an authenticated peer after logout. [Browser test](../integration/browser.cjs)
 - [x] Exercise SQL-backed expiry, idle expiry, revocation, cancellation, and concurrent rotation through separate SQLite connection pools. [Store tests](../session/gormsession/store_test.go)
 - [ ] Complete account eligibility, inactivity, revoke-all, listing, activity tracking, and cleanup through the library. Distinguish persistence errors from credential denials and measure reads and latency with two Apps.
-- [ ] Verify the same storage guarantees using the generated schema on MySQL and PostgreSQL.
+- [x] Verify rotation, renewal, revocation, expiry, and timestamp precision using the generated session schema on MySQL and PostgreSQL. [SQL conformance tests](../integration/sqlsessions/sessions_test.go)
 
 ## Account flows
 

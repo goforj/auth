@@ -1,0 +1,48 @@
+name: SQL sessions
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        go-version: ["1.21.x", stable]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: auth
+          POSTGRES_PASSWORD: integration-only
+          POSTGRES_DB: auth_sessions_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U auth -d auth_sessions_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: integration-only
+          MYSQL_DATABASE: auth_sessions_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pintegration-only"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    env:
+      GOWORK: "off"
+      SQLSESSIONS_POSTGRES_DSN: host=127.0.0.1 port=5432 user=auth password=integration-only dbname=auth_sessions_test sslmode=disable TimeZone=Asia/Kolkata
+      SQLSESSIONS_MYSQL_DSN: root:integration-only@tcp(127.0.0.1:3306)/auth_sessions_test?parseTime=true&loc=UTC&time_zone=%27%2B00%3A00%27
+    defaults:
+      run:
+        working-directory: integration/sqlsessions
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache-dependency-path: integration/sqlsessions/go.sum
+      - run: go vet ./...
+      - run: go test -race -count=1 -v ./...
