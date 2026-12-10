@@ -50,9 +50,10 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err := db.Create(&invite).Error; err != nil {
 		return err
 	}
-	enrollment := authgorm.NewEnrollment(func() (*gorm.DB, error) { return db, nil }, auth.PasswordPolicy{MinLength: 12})
-	credentials := auth.LocalCredentials{Email: invite.Email, Password: "example-only password"}
+	open := func() (*gorm.DB, error) { return db, nil }
 	// example:enroll
+	enrollment := authgorm.NewEnrollment(open, auth.PasswordPolicy{MinLength: 12})
+	credentials := auth.LocalCredentials{Email: invite.Email, Password: "example-only password"}
 	id, err := enrollment.CreateLocal(ctx, credentials, proof.createMember)
 	if err != nil {
 		return err

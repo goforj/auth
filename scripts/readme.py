@@ -5,21 +5,50 @@ from pathlib import Path
 from textwrap import dedent
 
 root = Path(__file__).resolve().parents[1]
+# Each row identifies the runnable source and the API calls demonstrated in its marked excerpt.
 sections = (
-    ("Protected routes", "browser-authentication", "protected", "end-profile", ("Protect", "ProfileFromContext")),
-    ("Account creation", "invited-member", "enroll", "end-enroll", ("CreateLocal",)),
+    ("Enrollment", "invited-member", "enroll", ("NewEnrollment", "CreateLocal")),
+    ("Password login", "password-recovery", "login", ("NewLocalAuthentication", "Authenticate")),
+    ("Login response", "browser-authentication", "http-login", ("Login", "Cookies.Write")),
+    ("Protected requests", "browser-authentication", "protected", ("NewBrowserAuthentication", "Protect", "ProfileFromContext")),
+    ("Protected requests", "provider-sign-in", "browser-account", ("Authenticate", "PublicProfile")),
+    ("Refresh and logout", "browser-authentication", "refresh", ("Cookies.Read", "Refresh")),
+    ("Refresh and logout", "browser-authentication", "logout", ("FromContext", "Revoke", "Cookies.Clear")),
+    ("Recovery", "password-recovery", "request-reset", ("NewGrants", "RequestPasswordReset")),
+    ("Recovery", "password-recovery", "reset", ("ResetPassword",)),
+    ("Email verification", "email-verification", "verify-email", ("RequestEmailVerification", "VerifyEmail")),
+    ("Provider accounts", "provider-sign-in", "oauth", ("NewOAuth",)),
+    ("Provider accounts", "provider-sign-in", "begin-link", ("Begin",)),
+    ("Provider accounts", "provider-sign-in", "complete-link", ("Complete",)),
+    ("Provider accounts", "provider-sign-in", "connections", ("Identities",)),
+    ("Provider accounts", "provider-sign-in", "unlink", ("Unlink",)),
+    ("Access credentials", "browser-session", "signer", ("NewAccessTokens",)),
+    ("Session storage", "browser-session", "create-session", ("gormsession.New", "Create")),
+    ("Access credentials", "browser-session", "access", ("Sign", "Store.Authenticate")),
+    ("Session storage", "browser-session", "rotate", ("Rotate",)),
+    ("Built-in OAuth clients", "provider-clients", "github", ("NewGitHub",)),
+    ("Built-in OAuth clients", "provider-clients", "google", ("NewGoogle",)),
+    ("Built-in OAuth clients", "provider-clients", "microsoft", ("NewMicrosoft",)),
+    ("Built-in OAuth clients", "provider-clients", "apple", ("NewApple",)),
 )
 
 
 def render_page():
     page = (root / "docs/README.md.tmpl").read_text()
-    rows = ["| Category | Functions |", "| ---: | :--- |"]
-    for category, example, start, end, names in sections:
+    programs = {path.parent.name for path in (root / "examples").glob("*/main.go")}
+    commands = set(re.findall(r"^go run \./examples/([\w-]+)", page, re.MULTILINE))
+    if programs != commands or programs != {example for _, example, _, _ in sections}:
+        raise SystemExit("Each runnable example needs a command and an indexed excerpt")
+    groups = {}
+    for category, example, start, names in sections:
         source = (root / "examples" / example / "main.go").read_text()
-        first, last = (f"// example:{mark}\n" for mark in (start, end))
+        first, last = (f"// example:{mark}\n" for mark in (start, "end-" + start))
         if source.count(first) != 1 or source.count(last) != 1:
             raise SystemExit(f"missing or duplicate snippet boundary for {start}")
-        body = dedent(source.split(first, 1)[1].split(last, 1)[0].rstrip())
+        excerpt, boundary, _ = source.split(first, 1)[1].partition(last)
+        if not boundary:
+            raise SystemExit(f"example boundaries are reversed for {start}")
+        body = dedent(excerpt.rstrip())
         slot = "{{" + start + "}}"
         title = "### " + " · ".join(names) + "\n"
         headings = re.findall(r"^#{1,6} .+$", page.partition(slot)[0], re.MULTILINE)
@@ -27,14 +56,17 @@ def render_page():
             raise SystemExit(f"README slot {start} must be inside {title.strip()}")
         anchors, links = [], []
         for name in names:
-            if not re.search(r"\." + name + r"(?:\[[^\n]+?\])?\(", body):
+            method = re.escape(name.split(".")[-1])
+            if not re.search(r"\." + method + r"(?:\[[^\n]+?\])?\(", body):
                 raise SystemExit(f"{example}/{start} does not call {name}")
-            anchor = f"api-{start}-{name.lower()}"
+            anchor = f"api-{start}-{name.lower().replace('.', '-')}"
             anchors.append(f'<a name="{anchor}"></a>')
             links.append(f"[{name}](#{anchor})")
-        rows.append(f"| **{category}** | {' · '.join(links)} |")
-        page = page.replace(title, "\n".join(anchors) + "\n\n" + title)
+        groups.setdefault(category, []).extend(links)
+        page = page.replace(title, "".join(anchors) + "\n\n" + title)
         page = page.replace(slot, "```go\n" + body + "\n```")
+    rows = ["| Category | Functions |", "| ---: | :--- |"]
+    rows.extend(f"| **{category}** | {' · '.join(links)} |" for category, links in groups.items())
     page = page.replace("{{index}}", "\n".join(rows))
     output = (root / "examples/browser-authentication/output.txt").read_text().rstrip()
     page = page.replace("{{transcript}}", f"```text\n{output}\n```")

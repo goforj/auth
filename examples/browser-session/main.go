@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"time"
@@ -21,17 +22,29 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err := db.AutoMigrate(&gormsession.Record{}); err != nil {
 		return err
 	}
-	signer, err := demo.Signer()
+	// example:signer
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return err
+	}
+	signer, err := session.NewAccessTokens(key[:])
 	if err != nil {
 		return err
 	}
-	sessions := gormsession.New(func() (*gorm.DB, error) { return db, nil }, 30*time.Minute)
+	// example:end-signer
+	open := func() (*gorm.DB, error) { return db, nil }
+	// example:create-session
+	sessions := gormsession.New(open, 30*time.Minute)
 	client := gormsession.Client{UserAgent: "Example browser"}
 	row, refresh, err := sessions.Create(ctx, 42, 24*time.Hour, client)
 	if err != nil {
 		return err
 	}
-	access, err := signer.Sign(session.Access{AccountID: row.UserID, SessionID: row.ID, ExpiresAt: time.Now().Add(15 * time.Minute)})
+	// example:end-create-session
+	// example:access
+	access, err := signer.Sign(session.Access{
+		AccountID: row.UserID, SessionID: row.ID, ExpiresAt: time.Now().Add(15 * time.Minute),
+	})
 	if err != nil {
 		return err
 	}
@@ -41,12 +54,15 @@ func run(ctx context.Context, db *gorm.DB) error {
 	}
 	fmt.Println("Signed in as account", active.UserID)
 	// Signed in as account 42
+	// example:end-access
+	// example:rotate
 	next, _, err := sessions.Rotate(ctx, refresh, 24*time.Hour, client)
 	if err != nil {
 		return err
 	}
 	fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
 	// Refresh credential changed: true
+	// example:end-rotate
 	if err := sessions.Revoke(ctx, active.UserID, active.ID); err != nil {
 		return err
 	}

@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"time"
 
@@ -14,13 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// providerSchema adds browser-bound OAuth state to the example database.
-//
-//go:embed provider.sql
-var providerSchema string
-
 // main runs both browser flows with a local stand-in for the provider.
-func main() { demo.Run(run, demo.Accounts, providerSchema) }
+func main() { demo.Run(run, demo.Accounts, demo.OAuthStates) }
 
 // run starts with a password session. The second sign-in uses only the linked provider.
 func run(ctx context.Context, db *gorm.DB) error {
@@ -28,6 +22,7 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err := db.AutoMigrate(&authgorm.OAuthIdentity{}); err != nil {
 		return err
 	}
+	// example:oauth
 	flows, err := authgorm.NewOAuth(open, authgorm.DefaultOAuthAccounts, authgorm.OAuthOptions{
 		AppID: "example", AllowSignup: false,
 		CallbackURI: func(name string) string { return "https://app.example.test/auth/" + name + "/callback" },
@@ -35,6 +30,7 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
+	// example:end-oauth
 	const idle = 30 * time.Minute
 	flows = flows.WithBrowserSessions(idle)
 	signer, err := demo.Signer()
@@ -85,12 +81,31 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
+	// example:browser-account
 	verified, err := browser.Authenticate(ctx, issued.AccessToken, issued.RefreshToken, session.Client{})
 	if err != nil {
 		return err
 	}
 	fmt.Println("Signed in with provider:", verified.PublicProfile().Username)
 	// Signed in with provider: alice
+	// example:end-browser-account
+	// example:connections
+	identities, err := flows.Identities(ctx, verified.Principal)
+	if err != nil {
+		return err
+	}
+	for _, identity := range identities {
+		fmt.Println("Connected provider:", identity.Provider)
+	}
+	// Connected provider: offline
+	// example:end-connections
+	// example:unlink
+	if err := flows.Unlink(ctx, verified.Principal, result.Identity.Provider, result.Identity.ProviderSubject); err != nil {
+		return err
+	}
+	fmt.Println("Provider disconnected")
+	// Provider disconnected
+	// example:end-unlink
 	return nil
 }
 
@@ -100,14 +115,17 @@ func linkAccount(ctx context.Context, flows *authgorm.OAuth, provider *fakeProvi
 	if err != nil {
 		return err
 	}
+	// example:begin-link
 	start, err := flows.Begin(ctx, provider, authgorm.OAuthStartInput{Link: &owner})
 	if err != nil {
 		return err
 	}
+	// example:end-begin-link
 	callback, err := provider.roundTrip(start)
 	if err != nil {
 		return err
 	}
+	// example:complete-link
 	callback.Principal, err = current()
 	if err != nil {
 		return err
@@ -118,5 +136,6 @@ func linkAccount(ctx context.Context, flows *authgorm.OAuth, provider *fakeProvi
 	}
 	fmt.Printf("Linked identity: %s/%s\n", linked.Identity.Provider, linked.Identity.ProviderSubject)
 	// Linked identity: offline/alice-subject
+	// example:end-complete-link
 	return nil
 }

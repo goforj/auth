@@ -16,6 +16,11 @@ import (
 //go:embed accounts.sql
 var Accounts string
 
+// OAuthStates adds browser-bound OAuth state to the example database.
+//
+//go:embed oauth.sql
+var OAuthStates string
+
 // Run gives each example a fresh database with its chosen schema.
 func Run(example func(context.Context, *gorm.DB) error, schema ...string) {
 	if err := run(example, schema); err != nil {

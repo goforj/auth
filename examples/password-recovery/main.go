@@ -31,13 +31,19 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if _, err := enroll.CreateLocal(ctx, account, authgorm.CreateAccount); err != nil {
 		return err
 	}
+	// example:login
 	login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{})
-	before, err := login.Authenticate(ctx, auth.LoginInput{Login: account.Email, Password: account.Password})
+	input := auth.LoginInput{Login: account.Email, Password: account.Password}
+	signedIn, err := login.Authenticate(ctx, input)
 	if err != nil {
 		return err
 	}
+	fmt.Println("Signed in as", signedIn.Username)
+	// Signed in as alice
+	// example:end-login
 
 	mail := &mailbox{}
+	// example:request-reset
 	grants := authgorm.NewGrants(open, authgorm.DefaultGrantAccounts, passwords, mail, authgorm.GrantOptions{})
 	request, err := grants.RequestPasswordReset(ctx, account.Email, auth.GrantClient{})
 	if err != nil {
@@ -46,19 +52,22 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if request.DeliveryError != nil {
 		return request.DeliveryError
 	}
+	// example:end-request-reset
 
 	// Alice submits the token from her email along with her new password.
+	// example:reset
 	const password = "replacement example password"
 	if err := grants.ResetPassword(ctx, mail.token.Encode(), password); err != nil {
 		return err
 	}
+	// example:end-reset
 	after, err := login.Authenticate(ctx, auth.LoginInput{Login: account.Email, Password: password})
 	if err != nil {
 		return err
 	}
 	fmt.Println("Signed in with the new password:", after.Username)
 	// Signed in with the new password: alice
-	_, err = gormsession.New(open, 0).Active(ctx, before.Refresh.SessionID())
+	_, err = gormsession.New(open, 0).Active(ctx, signedIn.Refresh.SessionID())
 	if !errors.Is(err, gormsession.ErrInactive) {
 		return fmt.Errorf("expected a revoked session, got %v", err)
 	}

@@ -13,6 +13,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#customization">Your user model</a> ·
   <a href="#runnable-examples">Examples</a> ·
+  <a href="#api-index">API index</a> ·
   <a href="docs/generated-projects.md">Generated Projects</a>
 </p>
 <!-- goforj:navigation:end -->
@@ -33,7 +34,7 @@ go run ./examples/browser-authentication
 
 The final request reuses Alice's original cookies after logout.
 
-### Protect · ProfileFromContext
+### NewBrowserAuthentication · Protect · ProfileFromContext
 
 The middleware checks the session and loads the public profile before the handler runs. Here `browser` uses the application's database and signing key, and `directClient` reads the peer address. [Complete HTTP example](examples/browser-authentication/main.go)
 
@@ -53,7 +54,7 @@ Apply the account and session migrations before serving requests. Use a persiste
 
 ## Use your own user model
 
-### CreateLocal
+### NewEnrollment · CreateLocal
 
 Pass your account insert to `CreateLocal`. Here `proof.createMember` claims an invitation and inserts the member in one transaction. A failed insert leaves the invitation usable. [Invitation example](examples/invited-member/main.go)
 
@@ -67,25 +68,170 @@ Pass your account insert to `CreateLocal`. Here `proof.createMember` claims an i
 
 ## Runnable examples
 
-To try the recovery example, run this from the checkout.
+Run any of these from the checkout. Each uses SQLite and runs offline once Go has downloaded the dependencies.
 
 ```sh
-go run ./examples/password-recovery
+go run ./examples/browser-authentication  # Sign in, refresh cookies, read a profile, and log out.
+go run ./examples/invited-member          # Enroll a member using an invitation.
+go run ./examples/password-recovery       # Reset a password and revoke the previous session.
+go run ./examples/email-verification      # Deliver a verification link and redeem it.
+go run ./examples/provider-clients        # Build a redirect with each built-in provider.
+go run ./examples/provider-sign-in        # Link, sign in, list connections, and unlink.
+go run ./examples/browser-session         # Create, authenticate, rotate, and revoke a session.
 ```
-
-| Name | Workflow |
-| --- | --- |
-| [browser-authentication](examples/browser-authentication/main.go) | Sign in, read a protected profile, and log out. |
-| [invited-member](examples/invited-member/main.go) | Enroll a member in the organization named by an invitation. |
-| [password-recovery](examples/password-recovery/main.go) | Reset a password by email and check that the previous session is revoked. |
-| [provider-sign-in](examples/provider-sign-in/main.go) | Link an identity, then sign in with it while public signup is closed. |
-| [browser-session](examples/browser-session/main.go) | Create, rotate, and revoke a session for an already-authenticated account. |
-
-The offline provider stands in for GitHub, Google, Microsoft, or Apple. [Provider clients](oauth) · [Apple form callback](authweb/oauth_form_post.go)
 
 ## API index
 
 {{index}}
+
+## Password login
+
+### NewLocalAuthentication · Authenticate
+
+With the stock account binding, users can sign in by email or username. A successful call returns the account ID and the committed session's refresh credential.
+
+{{login}}
+
+## Browser requests
+
+<details>
+<summary>HTTP login, profile lookup, refresh, and logout</summary>
+
+### Login · Cookies.Write
+
+Mount the JSON login handler on your router. The application's `authenticate` callback checks the password and returns a public profile and cookie pair. [Complete route and callback](examples/browser-authentication/main.go)
+
+{{http-login}}
+
+### Authenticate · PublicProfile
+
+Outside middleware, pass both browser credentials and read the public profile from the verified result. If a protected request issues replacement tokens, write those cookies to the response.
+
+{{browser-account}}
+
+### Cookies.Read · Refresh
+
+An explicit refresh endpoint takes the current refresh cookie and writes its replacement after rotation succeeds.
+
+{{refresh}}
+
+### FromContext · Revoke · Cookies.Clear
+
+Behind `Protect`, use the verified principal to revoke just this browser's session.
+
+{{logout}}
+
+</details>
+
+## Account recovery
+
+### NewGrants · RequestPasswordReset
+
+Supply your mailer when constructing the grant service. The example checks delivery errors privately. Use `authweb.RequestPasswordReset` for the public HTTP response. [Recovery program](examples/password-recovery/main.go)
+
+{{request-reset}}
+
+### ResetPassword
+
+Redeem the token delivered to the recipient. Resetting the password also revokes the account's sessions.
+
+{{reset}}
+
+### RequestEmailVerification · VerifyEmail
+
+Issue a link for the committed account ID. The recipient returns the token from that email to verify the address. [Verification program](examples/email-verification/main.go)
+
+{{verify-email}}
+
+## Provider accounts
+
+### NewOAuth
+
+Bind the App ID and registered callback URL once. With signup closed, users can still sign in through an identity they have linked. [Provider sign-in program](examples/provider-sign-in/main.go)
+
+{{oauth}}
+
+### Begin
+
+Pass the current session's verified principal to link a provider. Leave `Link` unset for ordinary sign-in. Redirect to `start.AuthorizationURL` and keep `start.BrowserBinding` in an HttpOnly cookie for the callback.
+
+{{begin-link}}
+
+### Complete
+
+Read the provider's state and code and the browser's binding cookie into `callback`. For linking, verify the session again before completing the request. [Callback example](examples/provider-sign-in/provider.go)
+
+{{complete-link}}
+
+<details>
+<summary>List or disconnect linked identities</summary>
+
+### Identities
+
+List the provider connections for the signed-in account.
+
+{{connections}}
+
+### Unlink
+
+Pass the selected provider and subject. The service preserves the user's last available sign-in method.
+
+{{unlink}}
+
+</details>
+
+## Session storage
+
+### gormsession.New · Create
+
+If your application already verified an account, open a session for it directly. The example uses account 42. [Session program](examples/browser-session/main.go)
+
+{{create-session}}
+
+### NewAccessTokens
+
+The example generates a disposable signing key. Load your persistent key at startup when sessions must survive restarts.
+
+{{signer}}
+
+### Sign · Store.Authenticate
+
+Sign an access credential for the session and check it against the stored record. At this level the application checks account eligibility.
+
+{{access}}
+
+### Rotate
+
+Replace the current refresh credential and send the successor after the write succeeds.
+
+{{rotate}}
+
+## Built-in OAuth clients
+
+Choose the client for your registered provider, then pass it to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
+
+<details>
+<summary>Configuration for GitHub, Google, Microsoft, and Apple</summary>
+
+### NewGitHub
+
+{{github}}
+
+### NewGoogle
+
+{{google}}
+
+### NewMicrosoft
+
+{{microsoft}}
+
+### NewApple
+
+Load the P-256 key for your Apple service. Apple's default callback uses a form POST. [Form POST continuation](authweb/oauth_form_post.go)
+
+{{apple}}
+
+</details>
 
 ## Development
 

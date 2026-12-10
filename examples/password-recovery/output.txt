@@ -1,3 +1,4 @@
+Signed in as alice
 Reset email sent to alice@example.test
 Signed in with the new password: alice
 Previous session revoked

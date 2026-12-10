@@ -1,0 +1,4 @@
+github github.com
+google accounts.google.com
+microsoft login.microsoftonline.com
+apple appleid.apple.com

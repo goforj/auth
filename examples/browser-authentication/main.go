@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -50,6 +51,7 @@ func run(ctx context.Context, db *gorm.DB) error {
 		tokens, err := demo.Tokens(signer, result, accessTTL)
 		return result.Username, tokens, err
 	}
+	// example:http-login
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
 		client := directClient(r)
 		err := authweb.Login(authweb.JSON(w, r), auth.GrantClient(client), authenticate,
@@ -59,17 +61,35 @@ func run(ctx context.Context, db *gorm.DB) error {
 			log.Print("could not write login response")
 		}
 	})
-	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer,
-		authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle})
+	// example:end-http-login
 	// example:protected
+	policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
+	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
 	protect := authweb.Protect(cookies, browser.Authenticate, directClient)
 	me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
 		fmt.Fprintln(w, profile.DisplayName)
 	})
 	mux.Handle("GET /me", protect(me))
-	// example:end-profile
+	// example:end-protected
+	mux.HandleFunc("POST /refresh", func(w http.ResponseWriter, r *http.Request) {
+		// example:refresh
+		_, refresh := cookies.Read(r)
+		result, err := browser.Refresh(r.Context(), refresh, directClient(r))
+		if errors.Is(err, auth.ErrBrowserUnauthorized) {
+			http.Error(w, "sign in again", http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			http.Error(w, "refresh unavailable", http.StatusInternalServerError)
+			return
+		}
+		cookies.Write(w, *result.IssuedTokens())
+		w.WriteHeader(http.StatusNoContent)
+		// example:end-refresh
+	})
 	sessions := gormsession.New(open, idle)
+	// example:logout
 	logout := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, _ := auth.FromContext(r.Context())
 		if err := sessions.Revoke(r.Context(), principal.AccountID, principal.SessionID); err != nil {
@@ -80,6 +100,7 @@ func run(ctx context.Context, db *gorm.DB) error {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.Handle("POST /logout", protect(logout))
+	// example:end-logout
 	return tryLogin(mux)
 }
 

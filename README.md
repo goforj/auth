@@ -13,6 +13,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#customization">Your user model</a> ·
   <a href="#runnable-examples">Examples</a> ·
+  <a href="#api-index">API index</a> ·
   <a href="docs/generated-projects.md">Generated Projects</a>
 </p>
 <!-- goforj:navigation:end -->
@@ -34,20 +35,22 @@ GET /me 401
 POST /login 200
 GET /me 200
 Profile: Alice
+POST /refresh 204
 POST /logout 204
 GET /me 401
 ```
 
 The final request reuses Alice's original cookies after logout.
 
-<a name="api-protected-protect"></a>
-<a name="api-protected-profilefromcontext"></a>
+<a name="api-protected-newbrowserauthentication"></a><a name="api-protected-protect"></a><a name="api-protected-profilefromcontext"></a>
 
-### Protect · ProfileFromContext
+### NewBrowserAuthentication · Protect · ProfileFromContext
 
 The middleware checks the session and loads the public profile before the handler runs. Here `browser` uses the application's database and signing key, and `directClient` reads the peer address. [Complete HTTP example](examples/browser-authentication/main.go)
 
 ```go
+policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
+browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
 protect := authweb.Protect(cookies, browser.Authenticate, directClient)
 me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
@@ -70,13 +73,15 @@ Apply the account and session migrations before serving requests. Use a persiste
 
 ## Use your own user model
 
-<a name="api-enroll-createlocal"></a>
+<a name="api-enroll-newenrollment"></a><a name="api-enroll-createlocal"></a>
 
-### CreateLocal
+### NewEnrollment · CreateLocal
 
 Pass your account insert to `CreateLocal`. Here `proof.createMember` claims an invitation and inserts the member in one transaction. A failed insert leaves the invitation usable. [Invitation example](examples/invited-member/main.go)
 
 ```go
+enrollment := authgorm.NewEnrollment(open, auth.PasswordPolicy{MinLength: 12})
+credentials := auth.LocalCredentials{Email: invite.Email, Password: "example-only password"}
 id, err := enrollment.CreateLocal(ctx, credentials, proof.createMember)
 if err != nil {
 	return err
@@ -91,28 +96,395 @@ if err != nil {
 
 ## Runnable examples
 
-To try the recovery example, run this from the checkout.
+Run any of these from the checkout. Each uses SQLite and runs offline once Go has downloaded the dependencies.
 
 ```sh
-go run ./examples/password-recovery
+go run ./examples/browser-authentication  # Sign in, refresh cookies, read a profile, and log out.
+go run ./examples/invited-member          # Enroll a member using an invitation.
+go run ./examples/password-recovery       # Reset a password and revoke the previous session.
+go run ./examples/email-verification      # Deliver a verification link and redeem it.
+go run ./examples/provider-clients        # Build a redirect with each built-in provider.
+go run ./examples/provider-sign-in        # Link, sign in, list connections, and unlink.
+go run ./examples/browser-session         # Create, authenticate, rotate, and revoke a session.
 ```
-
-| Name | Workflow |
-| --- | --- |
-| [browser-authentication](examples/browser-authentication/main.go) | Sign in, read a protected profile, and log out. |
-| [invited-member](examples/invited-member/main.go) | Enroll a member in the organization named by an invitation. |
-| [password-recovery](examples/password-recovery/main.go) | Reset a password by email and check that the previous session is revoked. |
-| [provider-sign-in](examples/provider-sign-in/main.go) | Link an identity, then sign in with it while public signup is closed. |
-| [browser-session](examples/browser-session/main.go) | Create, rotate, and revoke a session for an already-authenticated account. |
-
-The offline provider stands in for GitHub, Google, Microsoft, or Apple. [Provider clients](oauth) · [Apple form callback](authweb/oauth_form_post.go)
 
 ## API index
 
 | Category | Functions |
 | ---: | :--- |
-| **Protected routes** | [Protect](#api-protected-protect) · [ProfileFromContext](#api-protected-profilefromcontext) |
-| **Account creation** | [CreateLocal](#api-enroll-createlocal) |
+| **Enrollment** | [NewEnrollment](#api-enroll-newenrollment) · [CreateLocal](#api-enroll-createlocal) |
+| **Password login** | [NewLocalAuthentication](#api-login-newlocalauthentication) · [Authenticate](#api-login-authenticate) |
+| **Login response** | [Login](#api-http-login-login) · [Cookies.Write](#api-http-login-cookies-write) |
+| **Protected requests** | [NewBrowserAuthentication](#api-protected-newbrowserauthentication) · [Protect](#api-protected-protect) · [ProfileFromContext](#api-protected-profilefromcontext) · [Authenticate](#api-browser-account-authenticate) · [PublicProfile](#api-browser-account-publicprofile) |
+| **Refresh and logout** | [Cookies.Read](#api-refresh-cookies-read) · [Refresh](#api-refresh-refresh) · [FromContext](#api-logout-fromcontext) · [Revoke](#api-logout-revoke) · [Cookies.Clear](#api-logout-cookies-clear) |
+| **Recovery** | [NewGrants](#api-request-reset-newgrants) · [RequestPasswordReset](#api-request-reset-requestpasswordreset) · [ResetPassword](#api-reset-resetpassword) |
+| **Email verification** | [RequestEmailVerification](#api-verify-email-requestemailverification) · [VerifyEmail](#api-verify-email-verifyemail) |
+| **Provider accounts** | [NewOAuth](#api-oauth-newoauth) · [Begin](#api-begin-link-begin) · [Complete](#api-complete-link-complete) · [Identities](#api-connections-identities) · [Unlink](#api-unlink-unlink) |
+| **Access credentials** | [NewAccessTokens](#api-signer-newaccesstokens) · [Sign](#api-access-sign) · [Store.Authenticate](#api-access-store-authenticate) |
+| **Session storage** | [gormsession.New](#api-create-session-gormsession-new) · [Create](#api-create-session-create) · [Rotate](#api-rotate-rotate) |
+| **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) |
+
+## Password login
+
+<a name="api-login-newlocalauthentication"></a><a name="api-login-authenticate"></a>
+
+### NewLocalAuthentication · Authenticate
+
+With the stock account binding, users can sign in by email or username. A successful call returns the account ID and the committed session's refresh credential.
+
+```go
+login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{})
+input := auth.LoginInput{Login: account.Email, Password: account.Password}
+signedIn, err := login.Authenticate(ctx, input)
+if err != nil {
+	return err
+}
+fmt.Println("Signed in as", signedIn.Username)
+// Signed in as alice
+```
+
+## Browser requests
+
+<details>
+<summary>HTTP login, profile lookup, refresh, and logout</summary>
+
+<a name="api-http-login-login"></a><a name="api-http-login-cookies-write"></a>
+
+### Login · Cookies.Write
+
+Mount the JSON login handler on your router. The application's `authenticate` callback checks the password and returns a public profile and cookie pair. [Complete route and callback](examples/browser-authentication/main.go)
+
+```go
+mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+	client := directClient(r)
+	err := authweb.Login(authweb.JSON(w, r), auth.GrantClient(client), authenticate,
+		func(pair authweb.SessionTokens) { cookies.Write(w, pair) },
+		func() { cookies.Clear(w) })
+	if err != nil {
+		log.Print("could not write login response")
+	}
+})
+```
+
+<a name="api-browser-account-authenticate"></a><a name="api-browser-account-publicprofile"></a>
+
+### Authenticate · PublicProfile
+
+Outside middleware, pass both browser credentials and read the public profile from the verified result. If a protected request issues replacement tokens, write those cookies to the response.
+
+```go
+verified, err := browser.Authenticate(ctx, issued.AccessToken, issued.RefreshToken, session.Client{})
+if err != nil {
+	return err
+}
+fmt.Println("Signed in with provider:", verified.PublicProfile().Username)
+// Signed in with provider: alice
+```
+
+<a name="api-refresh-cookies-read"></a><a name="api-refresh-refresh"></a>
+
+### Cookies.Read · Refresh
+
+An explicit refresh endpoint takes the current refresh cookie and writes its replacement after rotation succeeds.
+
+```go
+_, refresh := cookies.Read(r)
+result, err := browser.Refresh(r.Context(), refresh, directClient(r))
+if errors.Is(err, auth.ErrBrowserUnauthorized) {
+	http.Error(w, "sign in again", http.StatusUnauthorized)
+	return
+}
+if err != nil {
+	http.Error(w, "refresh unavailable", http.StatusInternalServerError)
+	return
+}
+cookies.Write(w, *result.IssuedTokens())
+w.WriteHeader(http.StatusNoContent)
+```
+
+<a name="api-logout-fromcontext"></a><a name="api-logout-revoke"></a><a name="api-logout-cookies-clear"></a>
+
+### FromContext · Revoke · Cookies.Clear
+
+Behind `Protect`, use the verified principal to revoke just this browser's session.
+
+```go
+logout := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	principal, _ := auth.FromContext(r.Context())
+	if err := sessions.Revoke(r.Context(), principal.AccountID, principal.SessionID); err != nil {
+		http.Error(w, "logout unavailable", http.StatusInternalServerError)
+		return
+	}
+	cookies.Clear(w)
+	w.WriteHeader(http.StatusNoContent)
+})
+mux.Handle("POST /logout", protect(logout))
+```
+
+</details>
+
+## Account recovery
+
+<a name="api-request-reset-newgrants"></a><a name="api-request-reset-requestpasswordreset"></a>
+
+### NewGrants · RequestPasswordReset
+
+Supply your mailer when constructing the grant service. The example checks delivery errors privately. Use `authweb.RequestPasswordReset` for the public HTTP response. [Recovery program](examples/password-recovery/main.go)
+
+```go
+grants := authgorm.NewGrants(open, authgorm.DefaultGrantAccounts, passwords, mail, authgorm.GrantOptions{})
+request, err := grants.RequestPasswordReset(ctx, account.Email, auth.GrantClient{})
+if err != nil {
+	return err
+}
+if request.DeliveryError != nil {
+	return request.DeliveryError
+}
+```
+
+<a name="api-reset-resetpassword"></a>
+
+### ResetPassword
+
+Redeem the token delivered to the recipient. Resetting the password also revokes the account's sessions.
+
+```go
+const password = "replacement example password"
+if err := grants.ResetPassword(ctx, mail.token.Encode(), password); err != nil {
+	return err
+}
+```
+
+<a name="api-verify-email-requestemailverification"></a><a name="api-verify-email-verifyemail"></a>
+
+### RequestEmailVerification · VerifyEmail
+
+Issue a link for the committed account ID. The recipient returns the token from that email to verify the address. [Verification program](examples/email-verification/main.go)
+
+```go
+request, err := grants.RequestEmailVerification(ctx, id, auth.GrantClient{})
+if err != nil {
+	return err
+}
+if request.DeliveryError != nil {
+	return request.DeliveryError
+}
+// Alice opens the link sent to her current address.
+if err := grants.VerifyEmail(ctx, mail.token.Encode()); err != nil {
+	return err
+}
+```
+
+## Provider accounts
+
+<a name="api-oauth-newoauth"></a>
+
+### NewOAuth
+
+Bind the App ID and registered callback URL once. With signup closed, users can still sign in through an identity they have linked. [Provider sign-in program](examples/provider-sign-in/main.go)
+
+```go
+flows, err := authgorm.NewOAuth(open, authgorm.DefaultOAuthAccounts, authgorm.OAuthOptions{
+	AppID: "example", AllowSignup: false,
+	CallbackURI: func(name string) string { return "https://app.example.test/auth/" + name + "/callback" },
+})
+if err != nil {
+	return err
+}
+```
+
+<a name="api-begin-link-begin"></a>
+
+### Begin
+
+Pass the current session's verified principal to link a provider. Leave `Link` unset for ordinary sign-in. Redirect to `start.AuthorizationURL` and keep `start.BrowserBinding` in an HttpOnly cookie for the callback.
+
+```go
+start, err := flows.Begin(ctx, provider, authgorm.OAuthStartInput{Link: &owner})
+if err != nil {
+	return err
+}
+```
+
+<a name="api-complete-link-complete"></a>
+
+### Complete
+
+Read the provider's state and code and the browser's binding cookie into `callback`. For linking, verify the session again before completing the request. [Callback example](examples/provider-sign-in/provider.go)
+
+```go
+callback.Principal, err = current()
+if err != nil {
+	return err
+}
+linked, err := flows.Complete(ctx, provider, callback)
+if err != nil {
+	return err
+}
+fmt.Printf("Linked identity: %s/%s\n", linked.Identity.Provider, linked.Identity.ProviderSubject)
+// Linked identity: offline/alice-subject
+```
+
+<details>
+<summary>List or disconnect linked identities</summary>
+
+<a name="api-connections-identities"></a>
+
+### Identities
+
+List the provider connections for the signed-in account.
+
+```go
+identities, err := flows.Identities(ctx, verified.Principal)
+if err != nil {
+	return err
+}
+for _, identity := range identities {
+	fmt.Println("Connected provider:", identity.Provider)
+}
+// Connected provider: offline
+```
+
+<a name="api-unlink-unlink"></a>
+
+### Unlink
+
+Pass the selected provider and subject. The service preserves the user's last available sign-in method.
+
+```go
+if err := flows.Unlink(ctx, verified.Principal, result.Identity.Provider, result.Identity.ProviderSubject); err != nil {
+	return err
+}
+fmt.Println("Provider disconnected")
+// Provider disconnected
+```
+
+</details>
+
+## Session storage
+
+<a name="api-create-session-gormsession-new"></a><a name="api-create-session-create"></a>
+
+### gormsession.New · Create
+
+If your application already verified an account, open a session for it directly. The example uses account 42. [Session program](examples/browser-session/main.go)
+
+```go
+sessions := gormsession.New(open, 30*time.Minute)
+client := gormsession.Client{UserAgent: "Example browser"}
+row, refresh, err := sessions.Create(ctx, 42, 24*time.Hour, client)
+if err != nil {
+	return err
+}
+```
+
+<a name="api-signer-newaccesstokens"></a>
+
+### NewAccessTokens
+
+The example generates a disposable signing key. Load your persistent key at startup when sessions must survive restarts.
+
+```go
+var key [32]byte
+if _, err := rand.Read(key[:]); err != nil {
+	return err
+}
+signer, err := session.NewAccessTokens(key[:])
+if err != nil {
+	return err
+}
+```
+
+<a name="api-access-sign"></a><a name="api-access-store-authenticate"></a>
+
+### Sign · Store.Authenticate
+
+Sign an access credential for the session and check it against the stored record. At this level the application checks account eligibility.
+
+```go
+access, err := signer.Sign(session.Access{
+	AccountID: row.UserID, SessionID: row.ID, ExpiresAt: time.Now().Add(15 * time.Minute),
+})
+if err != nil {
+	return err
+}
+active, err := sessions.Authenticate(ctx, signer, access)
+if err != nil {
+	return err
+}
+fmt.Println("Signed in as account", active.UserID)
+// Signed in as account 42
+```
+
+<a name="api-rotate-rotate"></a>
+
+### Rotate
+
+Replace the current refresh credential and send the successor after the write succeeds.
+
+```go
+next, _, err := sessions.Rotate(ctx, refresh, 24*time.Hour, client)
+if err != nil {
+	return err
+}
+fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
+// Refresh credential changed: true
+```
+
+## Built-in OAuth clients
+
+Choose the client for your registered provider, then pass it to `Begin`. The runnable example uses disposable configuration and prints the authorization host for each client. [Provider configuration program](examples/provider-clients/main.go)
+
+<details>
+<summary>Configuration for GitHub, Google, Microsoft, and Apple</summary>
+
+<a name="api-github-newgithub"></a>
+
+### NewGitHub
+
+```go
+github := oauth.NewGitHub(oauth.GitHubConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-github-id"},
+	ClientSecret: "example-github-secret",
+})
+```
+
+<a name="api-google-newgoogle"></a>
+
+### NewGoogle
+
+```go
+google := oauth.NewGoogle(oauth.GoogleConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-google-id"},
+	ClientSecret: "example-google-secret",
+})
+```
+
+<a name="api-microsoft-newmicrosoft"></a>
+
+### NewMicrosoft
+
+```go
+microsoft := oauth.NewMicrosoft(oauth.MicrosoftConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-microsoft-id"},
+	ClientSecret: "example-microsoft-secret", Tenant: "common",
+})
+```
+
+<a name="api-apple-newapple"></a>
+
+### NewApple
+
+Load the P-256 key for your Apple service. Apple's default callback uses a form POST. [Form POST continuation](authweb/oauth_form_post.go)
+
+```go
+apple := oauth.NewApple(oauth.AppleConfig{
+	ClientConfig: oauth.ClientConfig{ClientID: "example-apple-service"},
+	TeamID:       "example-team", KeyID: "example-key", PrivateKey: key,
+})
+```
+
+</details>
 
 ## Development
 

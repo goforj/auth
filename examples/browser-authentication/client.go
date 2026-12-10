@@ -24,7 +24,11 @@ func tryLogin(mux *http.ServeMux) error {
 	}
 	fmt.Print("Profile: ", me.Body.String())
 	// Profile: Alice
-	if _, err := visit(mux, "POST", "/logout", "", issued, http.StatusNoContent); err != nil {
+	renewed, err := visit(mux, "POST", "/refresh", "", issued, http.StatusNoContent)
+	if err != nil {
+		return err
+	}
+	if _, err := visit(mux, "POST", "/logout", "", renewed.Result().Cookies(), http.StatusNoContent); err != nil {
 		return err
 	}
 	// Resend the original cookies to verify that the stored session was revoked.

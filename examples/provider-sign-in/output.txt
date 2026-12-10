@@ -1,2 +1,4 @@
 Linked identity: offline/alice-subject
 Signed in with provider: alice
+Connected provider: offline
+Provider disconnected
