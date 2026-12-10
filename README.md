@@ -127,14 +127,13 @@ go run ./examples/browser-session         # Create, authenticate, rotate, and re
 | **GoForj web** | [Login](#api-web-login-login) |
 | **Enrollment** | [NewEnrollment](#api-enroll-newenrollment) · [CreateLocal](#api-enroll-createlocal) |
 | **Password login** | [NewLocalAuthentication](#api-login-newlocalauthentication) · [Authenticate](#api-login-authenticate) |
-| **Login response** | [Login](#api-http-login-login) · [Cookies.Write](#api-http-login-cookies-write) |
-| **Protected requests** | [NewBrowserAuthentication](#api-protected-newbrowserauthentication) · [Protect](#api-protected-protect) · [ProfileFromContext](#api-protected-profilefromcontext) · [Authenticate](#api-browser-account-authenticate) · [PublicProfile](#api-browser-account-publicprofile) |
-| **Refresh and logout** | [Cookies.Read](#api-refresh-cookies-read) · [Refresh](#api-refresh-refresh) · [FromContext](#api-logout-fromcontext) · [Revoke](#api-logout-revoke) · [Cookies.Clear](#api-logout-cookies-clear) |
+| **net/http routes** | [Protect](#api-http-routes-protect) · [LoginHandler](#api-http-routes-loginhandler) · [RefreshHandler](#api-http-routes-refreshhandler) · [LogoutHandler](#api-http-routes-logouthandler) |
+| **Protected requests** | [ProfileFromContext](#api-protected-profilefromcontext) · [NewBrowserAuthentication](#api-browser-service-newbrowserauthentication) · [Authenticate](#api-browser-account-authenticate) · [PublicProfile](#api-browser-account-publicprofile) |
 | **Recovery** | [NewGrants](#api-request-reset-newgrants) · [RequestPasswordReset](#api-request-reset-requestpasswordreset) · [ResetPassword](#api-reset-resetpassword) |
 | **Email verification** | [RequestEmailVerification](#api-verify-email-requestemailverification) · [VerifyEmail](#api-verify-email-verifyemail) |
 | **Provider accounts** | [NewOAuth](#api-oauth-newoauth) · [Begin](#api-begin-link-begin) · [Complete](#api-complete-link-complete) · [Identities](#api-connections-identities) · [Unlink](#api-unlink-unlink) |
 | **Access credentials** | [NewAccessTokens](#api-signer-newaccesstokens) · [Sign](#api-access-sign) · [Store.Authenticate](#api-access-store-authenticate) |
-| **Session storage** | [gormsession.New](#api-create-session-gormsession-new) · [Create](#api-create-session-create) · [Rotate](#api-rotate-rotate) |
+| **Session storage** | [gormsession.New](#api-create-session-gormsession-new) · [Create](#api-create-session-create) · [Rotate](#api-rotate-rotate) · [Revoke](#api-rotate-revoke) |
 | **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) · [NewGitLab](#api-gitlab-newgitlab) · [NewDiscord](#api-discord-newdiscord) · [NewLinkedIn](#api-linkedin-newlinkedin) · [NewFacebook](#api-facebook-newfacebook) |
 | **OpenID Connect** | [NewOIDC](#api-slack-oidc-newoidc) |
 
@@ -159,49 +158,50 @@ fmt.Println("Signed in as", signedIn.Username)
 
 ## Browser requests
 
-<details>
-<summary>HTTP login, profile lookup, refresh, and logout</summary>
+<a name="api-http-routes-protect"></a><a name="api-http-routes-loginhandler"></a><a name="api-http-routes-refreshhandler"></a><a name="api-http-routes-logouthandler"></a>
 
-<a name="api-http-login-login"></a><a name="api-http-login-cookies-write"></a>
+### Protect · LoginHandler · RefreshHandler · LogoutHandler
 
-### Login · Cookies.Write
-
-Mount the JSON login handler on your router. The application's `authenticate` callback checks the password and returns a public profile and cookie pair. [Complete route and callback](examples/browser-authentication/main.go)
+Mount the four routes on a standard `http.ServeMux`. Your `authenticate` callback chooses the public login response. `directClient` reads the request's peer address. [Runnable example](examples/browser-authentication/main.go)
 
 ```go
-mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
-	client := directClient(r)
-	err := authweb.Login(authweb.JSON(w, r), auth.GrantClient(client), authenticate,
-		func(pair authweb.SessionTokens) { cookies.Write(w, pair) },
-		func() { cookies.Clear(w) })
-	if err != nil {
-		log.Print("could not write login response")
-	}
-})
+protect := authweb.Protect(cookies, browser.Authenticate, directClient)
+mux.Handle("POST /login", authweb.LoginHandler(cookies, authenticate, directClient))
+mux.Handle("GET /me", protect(http.HandlerFunc(showProfile)))
+mux.Handle("POST /refresh", authweb.RefreshHandler(cookies, browser.Refresh, directClient))
+mux.Handle("POST /logout", protect(authweb.LogoutHandler(cookies, sessions.Revoke)))
 ```
 
-<a name="api-protected-newbrowserauthentication"></a><a name="api-protected-protect"></a><a name="api-protected-profilefromcontext"></a>
+<a name="api-protected-profilefromcontext"></a>
 
-### NewBrowserAuthentication · Protect · ProfileFromContext
+### ProfileFromContext
 
-Wrap a `net/http` handler with `Protect` to read the verified profile from its request context. [Complete net/http example](examples/browser-authentication/main.go)
+```go
+func showProfile(w http.ResponseWriter, r *http.Request) {
+	profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
+	fmt.Fprintln(w, profile.DisplayName)
+}
+```
+
+<details>
+<summary>Browser service and custom handlers</summary>
+
+<a name="api-browser-service-newbrowserauthentication"></a>
+
+### NewBrowserAuthentication
+
+The same browser service backs protected requests and explicit refresh.
 
 ```go
 policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
 browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
-protect := authweb.Protect(cookies, browser.Authenticate, directClient)
-me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
-	fmt.Fprintln(w, profile.DisplayName)
-})
-mux.Handle("GET /me", protect(me))
 ```
 
 <a name="api-browser-account-authenticate"></a><a name="api-browser-account-publicprofile"></a>
 
 ### Authenticate · PublicProfile
 
-Outside middleware, pass both browser credentials and read the public profile from the verified result. If a protected request issues replacement tokens, write those cookies to the response.
+In a custom handler, read the public profile from the verified result. If authentication issues replacement tokens, write them to the response. [Cookie operations](authweb/cookies.go)
 
 ```go
 verified, err := browser.Authenticate(ctx, issued.AccessToken, issued.RefreshToken, session.Client{})
@@ -210,46 +210,6 @@ if err != nil {
 }
 fmt.Println("Signed in with provider:", verified.PublicProfile().Username)
 // Signed in with provider: alice
-```
-
-<a name="api-refresh-cookies-read"></a><a name="api-refresh-refresh"></a>
-
-### Cookies.Read · Refresh
-
-An explicit refresh endpoint takes the current refresh cookie and writes its replacement after rotation succeeds.
-
-```go
-_, refresh := cookies.Read(r)
-result, err := browser.Refresh(r.Context(), refresh, directClient(r))
-if errors.Is(err, auth.ErrBrowserUnauthorized) {
-	http.Error(w, "sign in again", http.StatusUnauthorized)
-	return
-}
-if err != nil {
-	http.Error(w, "refresh unavailable", http.StatusInternalServerError)
-	return
-}
-cookies.Write(w, *result.IssuedTokens())
-w.WriteHeader(http.StatusNoContent)
-```
-
-<a name="api-logout-fromcontext"></a><a name="api-logout-revoke"></a><a name="api-logout-cookies-clear"></a>
-
-### FromContext · Revoke · Cookies.Clear
-
-Behind `Protect`, use the verified principal to revoke just this browser's session.
-
-```go
-logout := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-	principal, _ := auth.FromContext(r.Context())
-	if err := sessions.Revoke(r.Context(), principal.AccountID, principal.SessionID); err != nil {
-		http.Error(w, "logout unavailable", http.StatusInternalServerError)
-		return
-	}
-	cookies.Clear(w)
-	w.WriteHeader(http.StatusNoContent)
-})
-mux.Handle("POST /logout", protect(logout))
 ```
 
 </details>
@@ -447,11 +407,11 @@ fmt.Println("Signed in as account", active.UserID)
 // Signed in as account 42
 ```
 
-<a name="api-rotate-rotate"></a>
+<a name="api-rotate-rotate"></a><a name="api-rotate-revoke"></a>
 
-### Rotate
+### Rotate · Revoke
 
-Replace the current refresh credential and send the successor after the write succeeds.
+Rotate the refresh credential, then revoke this session by its account and session IDs.
 
 ```go
 next, _, err := sessions.Rotate(ctx, refresh, 24*time.Hour, client)
@@ -460,6 +420,12 @@ if err != nil {
 }
 fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
 // Refresh credential changed: true
+if err := sessions.Revoke(ctx, active.UserID, active.ID); err != nil {
+	return err
+}
+_, err = sessions.Authenticate(ctx, signer, access)
+fmt.Println("Session revoked:", errors.Is(err, gormsession.ErrInactive))
+// Session revoked: true
 ```
 
 ## Built-in OAuth clients

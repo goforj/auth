@@ -3,9 +3,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"time"
@@ -39,8 +37,6 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	cookies := authweb.Cookies{}
-	mux := http.NewServeMux()
 	login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{}).
 		WithBrowserSessions(idle)
 	authenticate := func(ctx context.Context, input auth.LoginInput) (string, authweb.SessionTokens, error) {
@@ -51,58 +47,32 @@ func run(ctx context.Context, db *gorm.DB) error {
 		tokens, err := demo.Tokens(signer, result, accessTTL)
 		return result.Username, tokens, err
 	}
-	// example:http-login
-	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
-		client := directClient(r)
-		err := authweb.Login(authweb.JSON(w, r), auth.GrantClient(client), authenticate,
-			func(pair authweb.SessionTokens) { cookies.Write(w, pair) },
-			func() { cookies.Clear(w) })
-		if err != nil {
-			log.Print("could not write login response")
-		}
-	})
-	// example:end-http-login
-	// example:protected
+	// example:browser-service
 	policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
 	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
-	protect := authweb.Protect(cookies, browser.Authenticate, directClient)
-	me := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
-		fmt.Fprintln(w, profile.DisplayName)
-	})
-	mux.Handle("GET /me", protect(me))
-	// example:end-protected
-	mux.HandleFunc("POST /refresh", func(w http.ResponseWriter, r *http.Request) {
-		// example:refresh
-		_, refresh := cookies.Read(r)
-		result, err := browser.Refresh(r.Context(), refresh, directClient(r))
-		if errors.Is(err, auth.ErrBrowserUnauthorized) {
-			http.Error(w, "sign in again", http.StatusUnauthorized)
-			return
-		}
-		if err != nil {
-			http.Error(w, "refresh unavailable", http.StatusInternalServerError)
-			return
-		}
-		cookies.Write(w, *result.IssuedTokens())
-		w.WriteHeader(http.StatusNoContent)
-		// example:end-refresh
-	})
+	// example:end-browser-service
 	sessions := gormsession.New(open, idle)
-	// example:logout
-	logout := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		principal, _ := auth.FromContext(r.Context())
-		if err := sessions.Revoke(r.Context(), principal.AccountID, principal.SessionID); err != nil {
-			http.Error(w, "logout unavailable", http.StatusInternalServerError)
-			return
-		}
-		cookies.Clear(w)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.Handle("POST /logout", protect(logout))
-	// example:end-logout
+
+	cookies := authweb.Cookies{}
+	mux := http.NewServeMux()
+	// example:http-routes
+	protect := authweb.Protect(cookies, browser.Authenticate, directClient)
+	mux.Handle("POST /login", authweb.LoginHandler(cookies, authenticate, directClient))
+	mux.Handle("GET /me", protect(http.HandlerFunc(showProfile)))
+	mux.Handle("POST /refresh", authweb.RefreshHandler(cookies, browser.Refresh, directClient))
+	mux.Handle("POST /logout", protect(authweb.LogoutHandler(cookies, sessions.Revoke)))
+	// example:end-http-routes
 	return tryLogin(mux)
 }
+
+// showProfile renders the public account view populated by Protect.
+// example:protected
+func showProfile(w http.ResponseWriter, r *http.Request) {
+	profile, _ := authweb.ProfileFromContext[authgorm.BrowserProfile](r.Context())
+	fmt.Fprintln(w, profile.DisplayName)
+}
+
+// example:end-protected
 
 // directClient identifies the peer for an App that accepts connections directly.
 func directClient(r *http.Request) session.Client {

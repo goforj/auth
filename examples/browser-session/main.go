@@ -62,12 +62,12 @@ func run(ctx context.Context, db *gorm.DB) error {
 	}
 	fmt.Println("Refresh credential changed:", next.Digest() != refresh.Digest())
 	// Refresh credential changed: true
-	// example:end-rotate
 	if err := sessions.Revoke(ctx, active.UserID, active.ID); err != nil {
 		return err
 	}
 	_, err = sessions.Authenticate(ctx, signer, access)
 	fmt.Println("Session revoked:", errors.Is(err, gormsession.ErrInactive))
 	// Session revoked: true
+	// example:end-rotate
 	return nil
 }

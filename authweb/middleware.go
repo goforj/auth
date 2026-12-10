@@ -27,11 +27,7 @@ func Protect[Profile any, Result ProtectedResult[Profile]](cookies Cookies, auth
 			access, refresh := cookies.Read(r)
 			result, err := authenticate(r.Context(), access, refresh, client(r))
 			if err != nil {
-				status, message := http.StatusInternalServerError, "authentication unavailable"
-				if errors.Is(err, auth.ErrBrowserUnauthorized) {
-					status, message = http.StatusUnauthorized, "unauthorized"
-				}
-				_ = reject(JSON(w, r), status, message)
+				rejectBrowserError(w, r, err, "authentication unavailable")
 				return
 			}
 			ctx := result.Context(r.Context())
@@ -46,6 +42,15 @@ func Protect[Profile any, Result ProtectedResult[Profile]](cookies Cookies, auth
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// rejectBrowserError preserves the distinction between expired credentials and service failures.
+func rejectBrowserError(w http.ResponseWriter, r *http.Request, err error, unavailable string) {
+	if errors.Is(err, auth.ErrBrowserUnauthorized) {
+		_ = reject(JSON(w, r), http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	_ = reject(JSON(w, r), http.StatusInternalServerError, unavailable)
 }
 
 // Read reads the canonical access and refresh cookies using this App's names.

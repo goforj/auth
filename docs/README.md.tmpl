@@ -107,38 +107,30 @@ With the stock account binding, users can sign in by email or username. A succes
 
 ## Browser requests
 
-<details>
-<summary>HTTP login, profile lookup, refresh, and logout</summary>
+### Protect · LoginHandler · RefreshHandler · LogoutHandler
 
-### Login · Cookies.Write
+Mount the four routes on a standard `http.ServeMux`. Your `authenticate` callback chooses the public login response. `directClient` reads the request's peer address. [Runnable example](examples/browser-authentication/main.go)
 
-Mount the JSON login handler on your router. The application's `authenticate` callback checks the password and returns a public profile and cookie pair. [Complete route and callback](examples/browser-authentication/main.go)
+{{http-routes}}
 
-{{http-login}}
-
-### NewBrowserAuthentication · Protect · ProfileFromContext
-
-Wrap a `net/http` handler with `Protect` to read the verified profile from its request context. [Complete net/http example](examples/browser-authentication/main.go)
+### ProfileFromContext
 
 {{protected}}
 
+<details>
+<summary>Browser service and custom handlers</summary>
+
+### NewBrowserAuthentication
+
+The same browser service backs protected requests and explicit refresh.
+
+{{browser-service}}
+
 ### Authenticate · PublicProfile
 
-Outside middleware, pass both browser credentials and read the public profile from the verified result. If a protected request issues replacement tokens, write those cookies to the response.
+In a custom handler, read the public profile from the verified result. If authentication issues replacement tokens, write them to the response. [Cookie operations](authweb/cookies.go)
 
 {{browser-account}}
-
-### Cookies.Read · Refresh
-
-An explicit refresh endpoint takes the current refresh cookie and writes its replacement after rotation succeeds.
-
-{{refresh}}
-
-### FromContext · Revoke · Cookies.Clear
-
-Behind `Protect`, use the verified principal to revoke just this browser's session.
-
-{{logout}}
 
 </details>
 
@@ -219,9 +211,9 @@ Sign an access credential for the session and check it against the stored record
 
 {{access}}
 
-### Rotate
+### Rotate · Revoke
 
-Replace the current refresh credential and send the successor after the write succeeds.
+Rotate the refresh credential, then revoke this session by its account and session IDs.
 
 {{rotate}}
 
