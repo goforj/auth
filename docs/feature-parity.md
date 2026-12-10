@@ -15,7 +15,8 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 ## Account flows
 
 - [ ] Authenticate stock and custom accounts through one contract. Cover compatible password hashes, lockout, inactive accounts, verification requirements, and authoritative eligibility reads.
-- [ ] Enroll a member with a required organization through an App-owned invitation. A failed insert rolls back the claim and concurrent claims create one member. Disable public signup for local and first-time provider enrollment when configured.
+- [x] Enroll a member with a required organization through an App-owned invitation. A failed insert rolls back the claim and concurrent claims create one member. [Enrollment tests](../authgorm/enrollment_test.go)
+- [ ] Wire the stock and invitation enrollment paths into Apps. Disable public signup for local and first-time provider enrollment when configured and preserve existing accounts' sign-in.
 - [ ] Change and reset passwords, including operator resets. Consume a reset grant, replace the credential, invalidate outstanding grants, and revoke sessions atomically. Test a login concurrent with a reset.
 - [ ] Issue, resend, and claim address-bound verification grants. Change a recovery address atomically and preserve unrelated Project fields under concurrent edits.
 - [ ] Send reset and verification mail through Project-owned delivery after commit. Preserve generic public outcomes, explicit local token exposure, and the usable grant on throttled resends.

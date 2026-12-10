@@ -1,0 +1,110 @@
+// Package auth prepares credentials independently of application models and storage.
+package auth
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+// ErrWeakPassword indicates that a password does not meet the configured policy.
+var ErrWeakPassword = errors.New("weak password")
+
+// PasswordPolicy specifies the same Unicode character rules used by existing GoForj accounts.
+// A zero minimum and false requirements disable those checks; bcrypt still limits passwords to 72 bytes.
+type PasswordPolicy struct {
+	MinLength     int
+	RequireUpper  bool
+	RequireLower  bool
+	RequireNumber bool
+	RequireSymbol bool
+}
+
+// LocalCredentials contains application-approved account fields and the plaintext password to prepare.
+type LocalCredentials struct {
+	Username    string
+	Email       string
+	Password    string `json:"-"`
+	DisplayName string
+	Active      bool
+}
+
+// NewAccount contains prepared auth fields for an application-owned account insert.
+// It intentionally carries no domain fields or plaintext password.
+type NewAccount struct {
+	Username     string
+	Email        string
+	PasswordHash string `json:"-"`
+	DisplayName  string
+	Active       bool
+}
+
+// PrepareLocal validates and hashes before a storage transaction starts.
+// Bcrypt's default cost and display-name fallback preserve existing account behavior.
+func (policy PasswordPolicy) PrepareLocal(input LocalCredentials) (NewAccount, error) {
+	if err := policy.validatePassword(input.Password); err != nil {
+		return NewAccount{}, err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return NewAccount{}, err
+	}
+	displayName := strings.TrimSpace(input.DisplayName)
+	if displayName == "" {
+		displayName = strings.TrimSpace(input.Username)
+	}
+	return NewAccount{
+		Username: input.Username, Email: input.Email, PasswordHash: string(hash),
+		DisplayName: displayName, Active: input.Active,
+	}, nil
+}
+
+// validatePassword preserves the legacy rule ordering and Unicode character classification.
+func (policy PasswordPolicy) validatePassword(password string) error {
+	reasons := make([]string, 0, 5)
+	if policy.MinLength > 0 && utf8.RuneCountInString(password) < policy.MinLength {
+		reasons = append(reasons, fmt.Sprintf("be at least %d characters", policy.MinLength))
+	}
+	var upper, lower, number, symbol bool
+	for _, r := range password {
+		switch {
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsLower(r):
+			lower = true
+		case unicode.IsNumber(r):
+			number = true
+		case unicode.IsPunct(r) || unicode.IsSymbol(r):
+			symbol = true
+		}
+	}
+	if policy.RequireUpper && !upper {
+		reasons = append(reasons, "include an uppercase letter")
+	}
+	if policy.RequireLower && !lower {
+		reasons = append(reasons, "include a lowercase letter")
+	}
+	if policy.RequireNumber && !number {
+		reasons = append(reasons, "include a number")
+	}
+	if policy.RequireSymbol && !symbol {
+		reasons = append(reasons, "include a symbol")
+	}
+	if len(reasons) != 0 {
+		return weakPasswordError("password must " + strings.Join(reasons, ", "))
+	}
+	return nil
+}
+
+// weakPasswordError retains actionable policy feedback with a stable denial sentinel.
+type weakPasswordError string
+
+// Error returns the unmet password requirements.
+func (err weakPasswordError) Error() string { return string(err) }
+
+// Unwrap permits errors.Is to distinguish policy denials from hashing failures.
+func (err weakPasswordError) Unwrap() error { return ErrWeakPassword }
