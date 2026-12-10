@@ -86,7 +86,7 @@ func (grants *Grants) RequestPasswordReset(ctx context.Context, login string, cl
 		return auth.GrantRequestResult{}, err
 	}
 	account, err := grants.bind(db).ByLogin(ctx, login)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if grantAccountMissing(err) {
 		return auth.GrantRequestResult{}, nil
 	}
 	if err != nil {
@@ -111,7 +111,7 @@ func (grants *Grants) issue(ctx context.Context, db *gorm.DB, accountID int64, r
 	issued := false
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		account, err := grants.bind(tx).Lock(ctx, accountID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if grantAccountMissing(err) {
 			return nil
 		}
 		if err != nil {
@@ -370,8 +370,13 @@ func credentialFingerprint(hash string) string {
 
 // grantLookupError separates expected recovery denials from operational database errors.
 func grantLookupError(err error) error {
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if grantAccountMissing(err) {
 		return auth.ErrInvalidGrant
 	}
 	return err
+}
+
+// grantAccountMissing accepts portable account bindings and existing GORM adapters alike.
+func grantAccountMissing(err error) bool {
+	return errors.Is(err, auth.ErrAccountNotFound) || errors.Is(err, gorm.ErrRecordNotFound)
 }

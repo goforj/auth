@@ -129,6 +129,9 @@ func PasswordFeedback(err error) string {
 	if errors.As(err, &policy) {
 		return policy.Error()
 	}
+	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		return "password must be at most 72 bytes"
+	}
 	if errors.Is(err, ErrWeakPassword) {
 		return ErrWeakPassword.Error()
 	}

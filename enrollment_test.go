@@ -93,6 +93,7 @@ func TestPasswordFeedback(t *testing.T) {
 	}{
 		{fmt.Errorf("private lookup: %w", weak), "password must be at least 8 characters"},
 		{fmt.Errorf("private account: %w", auth.ErrWeakPassword), "weak password"},
+		{fmt.Errorf("private hash context: %w", bcrypt.ErrPasswordTooLong), "password must be at most 72 bytes"},
 		{errors.New("storage credentials unavailable"), ""},
 		{nil, ""},
 	} {

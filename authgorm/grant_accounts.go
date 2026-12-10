@@ -18,6 +18,7 @@ type GrantAccount struct {
 
 // GrantAccounts binds recovery operations to a Project's account schema.
 // Lock must serialize with login's guarded account update before any grant or session writes.
+// ByLogin and Lock return auth.ErrAccountNotFound or gorm.ErrRecordNotFound for missing accounts.
 // All methods must use the transaction supplied to the binding and preserve unrelated domain fields.
 type GrantAccounts interface {
 	ByLogin(context.Context, string) (GrantAccount, error)
