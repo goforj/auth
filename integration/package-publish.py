@@ -61,7 +61,7 @@ def main():
 
     def proof(directory, module, group, source):
         assets = {str(p.relative_to(source)): p.read_bytes() for p in source.rglob('*') if p.is_file()}
-        assert len(assets) >= 2 and any(p.endswith('.go') for p in assets), assets
+        assert any(p.endswith('.go') for p in assets), assets
         original = snapshot(directory)
         preview = publish(directory, module, group, '--diff')
         assert snapshot(directory) == original, 'Preview changed the Project'
@@ -86,7 +86,8 @@ def main():
         missing = directory / paths[0]
         conflict = directory / paths[-1]
         conflict.write_bytes(conflict.read_bytes() + b'\n// Project-owned customization.\n')
-        missing.unlink()
+        if missing != conflict:
+            missing.unlink()
         before = snapshot(directory)
         preview = publish(directory, module, group, '--diff')
         assert 'Project-owned customization' in preview, 'Conflict diff omitted existing content'
@@ -94,11 +95,13 @@ def main():
         refused = publish(directory, module, group, '--apply', success=False)
         assert paths[-1] in refused, 'Conflict refusal omitted its destination'
         assert snapshot(directory) == before, 'Conflict apply partially wrote the group'
-        missing.write_bytes(assets[paths[0]])
+        if missing != conflict:
+            missing.write_bytes(assets[paths[0]])
         return assets
 
     auth_project = project('auth-project', 'github.com/goforj/auth', auth)
     auth_assets = proof(auth_project, 'github.com/goforj/auth', 'models', auth / 'goforj/publish/models')
+    assert set(auth_assets) == {'internal/users/user.go'}, auth_assets.keys()
     newer = root / 'auth-newer'
     newer.mkdir()
     shutil.copy2(auth / 'go.mod', newer / 'go.mod')

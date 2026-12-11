@@ -25,7 +25,7 @@ The private CLI can copy a dependency's starter files into a Project. From a Pro
 "$renderer_dir/forj" package:publish github.com/goforj/auth --group models --apply
 ```
 
-The group contains `internal/users/user.go` and `internal/users/repository.go`. Identical files are skipped. If a destination contains different source, the preview shows the difference and apply stops before installing the group. The Project owns both files after publication. A fresh auth render seeds them once and adds the App bindings. Later renders preserve edits, renames, and deletions.
+The group publishes `User` and its repository together in `internal/users/user.go`, following the `forj make:model` layout. Identical files are skipped. If a destination contains different source, the preview shows the difference and apply stops before installing the group. The Project owns the file after publication. A fresh auth render seeds it once and adds the App bindings. Later renders preserve edits, renames, and deletions.
 
 To offer a group from another Go module, put its starter files under `goforj/publish/<group>/`. The paths below that directory are their destinations. For example, `goforj/publish/receipts/internal/billing/receipt.go` publishes to `internal/billing/receipt.go`. Files are copied verbatim. Use ordinary files and directories and keep dotfiles and Go module or workspace manifests out of the group.
 

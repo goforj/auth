@@ -676,7 +676,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..691965d6000b1bdc1c97f2b66c19bf81
 +
 diff --git a/internal/forj/project_renderer_auth_module.go b/internal/forj/project_renderer_auth_module.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..a9ad21df6819b6c22af2ff70de857340dd612a0f
+index 0000000000000000000000000000000000000000..4517102ed62c1c6760dd903c52dce693a063b1fa
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_module.go
 @@ -0,0 +1,376 @@
@@ -701,7 +701,7 @@ index 0000000000000000000000000000000000000000..a9ad21df6819b6c22af2ff70de857340
 +const privateAuthModule = "github.com/goforj/auth"
 +
 +// privateAuthModuleVersion pins the private integration without requiring an unreleased module lookup.
-+const privateAuthModuleVersion = "v0.0.0-20261211004044-f0fc81e732b8"
++const privateAuthModuleVersion = "v0.0.0-20261211010329-f9f3b0f36fbf"
 +
 +// privateAuthModuleMinimumVersion retains the adapter API floor for Projects that already own their models.
 +const privateAuthModuleMinimumVersion = "v0.0.0-20261210205415-35abcb7d3e25"
@@ -9282,33 +9282,31 @@ index 0000000000000000000000000000000000000000..153df345fff1353836b4f3489f670358
 +	}
 +}
 diff --git a/internal/forj/project_render_workspace_test.go b/internal/forj/project_render_workspace_test.go
-index ec4e76a6f8daff402af7fc2401592e7fb8a697c3..56232354741314e2e1465c8189d1216a4a7eefd3 100644
+index ec4e76a6f8daff402af7fc2401592e7fb8a697c3..6d72a80b45a02f580582e1761f2d8fa8fe8e903a 100644
 --- a/internal/forj/project_render_workspace_test.go
 +++ b/internal/forj/project_render_workspace_test.go
 @@ -5,0 +6 @@ import (
 +	"io"
-@@ -103,0 +105,15 @@ func unitProjectRenderer(t *testing.T) *ProjectRenderer {
+@@ -103,0 +105,13 @@ func unitProjectRenderer(t *testing.T) *ProjectRenderer {
 +	renderer.publishPackage = func(root, module, group string, apply, showDiff bool, out io.Writer) error {
-+		for _, path := range []string{"internal/users/user.go", "internal/users/repository.go"} {
-+			path = filepath.Join(root, path)
-+			if content, err := os.ReadFile(path); err == nil {
-+				if string(content) != "package users\n" {
-+					return fmt.Errorf("test publication conflict: %s", path)
-+				}
-+				continue
-+			} else if !os.IsNotExist(err) {
-+				return err
++		path := filepath.Join(root, "internal/users/user.go")
++		if content, err := os.ReadFile(path); err == nil {
++			if string(content) != "package users\n" {
++				return fmt.Errorf("test publication conflict: %s", path)
 +			}
-+			writeProjectRendererTestFile(t, path, "package users\n")
++			return nil
++		} else if !os.IsNotExist(err) {
++			return err
 +		}
++		writeProjectRendererTestFile(t, path, "package users\n")
 +		return nil
 +	}
 diff --git a/internal/forj/project_renderer_auth_publish_test.go b/internal/forj/project_renderer_auth_publish_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..48ca17fea690a38cb829f4af317deb88b801d8dd
+index 0000000000000000000000000000000000000000..8402a124b26947d623fff45ee7cb962f512829b6
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_publish_test.go
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,234 @@
 +package forj
 +
 +import (
@@ -9377,8 +9375,8 @@ index 0000000000000000000000000000000000000000..48ca17fea690a38cb829f4af317deb88
 +	if err := os.Rename(user, filepath.Join(root, "internal/users/account.go")); err != nil {
 +		t.Fatal(err)
 +	}
-+	if err := os.Remove(repository); err != nil {
-+		t.Fatal(err)
++	if _, err := os.Stat(repository); !os.IsNotExist(err) {
++		t.Fatalf("fresh auth render published a separate repository file: %v", err)
 +	}
 +	writeProjectRendererTestFile(t, filepath.Join(root, "internal/users/account.go"), "package users\n// Owner model.\n")
 +	for range 2 {
@@ -9433,7 +9431,6 @@ index 0000000000000000000000000000000000000000..48ca17fea690a38cb829f4af317deb88
 +		t.Fatalf("publication retry: %v", err)
 +	}
 +	assertProjectRendererFileContains(t, filepath.Join(root, "internal/users/user.go"), "package users")
-+	assertProjectRendererTestFile(t, filepath.Join(root, "internal/users/repository.go"))
 +	baseline, err = renderer.loadAuthModuleBaseline()
 +	if err != nil || baseline[authModelPublication] != "published" {
 +		t.Fatalf("completed publication evidence = %v, %v", baseline, err)

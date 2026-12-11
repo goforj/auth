@@ -283,9 +283,10 @@ def main():
         users = project / "internal/users"
         selected_auth = Path(run(["go", "list", "-m", "-f", "{{.Dir}}", "github.com/goforj/auth"], project, env).strip())
         starters = selected_auth / "goforj/publish/models/internal/users"
-        for filename in ("user.go", "repository.go"):
-            if (users / filename).read_bytes() != (starters / filename).read_bytes():
-                raise RuntimeError(f"fresh auth render diverged from the selected module's {filename}")
+        if (users / "user.go").read_bytes() != (starters / "user.go").read_bytes():
+            raise RuntimeError("fresh auth render diverged from the selected module's user.go")
+        if (users / "repository.go").exists():
+            raise RuntimeError("fresh auth render created a separate repository.go")
         owned_model = users / "account.go"
         (users / "user.go").rename(owned_model)
         owned_source = owned_model.read_text().replace("type User struct {", 'type User struct {\n\tWorkspaceLabel string `gorm:"-" json:"-"`', 1)
