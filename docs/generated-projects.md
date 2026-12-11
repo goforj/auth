@@ -16,6 +16,25 @@ git -C "$renderer_dir" apply --unidiff-zero "$auth_src/integration/session-integ
 (cd "$renderer_dir" && go build -o "$renderer_dir/forj" ./cmd/forj)
 ```
 
+## Try package publishing
+
+The private CLI can copy a dependency's starter files into a Project. From a Project that selects a version of `github.com/goforj/auth` with the `models` group, preview its source, then create the files.
+
+```sh
+"$renderer_dir/forj" package:publish github.com/goforj/auth --group models --diff
+"$renderer_dir/forj" package:publish github.com/goforj/auth --group models --apply
+```
+
+The group contains `internal/users/user.go` and `internal/users/repository.go`. Identical files are skipped. If a destination contains different source, the preview shows the difference and apply stops before installing the group. The Project owns both files after publication. A fresh auth render seeds them once and adds the App bindings. Later renders preserve edits, renames, and deletions.
+
+To offer a group from another Go module, put its starter files under `goforj/publish/<group>/`. The paths below that directory are their destinations. For example, `goforj/publish/receipts/internal/billing/receipt.go` publishes to `internal/billing/receipt.go`. Files are copied verbatim. Use ordinary files and directories and keep dotfiles and Go module or workspace manifests out of the group.
+
+To try both the auth group and an independent module in disposable Projects, run this from the private auth checkout after building the renderer.
+
+```sh
+python3 integration/package-publish.py --forj "$renderer_dir/forj"
+```
+
 ## First adoption
 
 1. Set `render.auth_module` to `true` in the Project's existing `.goforj.yml`. Keep its auth and database components.

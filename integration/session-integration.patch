@@ -457,10 +457,10 @@ index ff26e83eed1bd50bcd8b1422a44eb38e042b9239..295e082ba51ba4a926ea9098bd7692fc
 -	case "github.com/goforj/goforj", "google.golang.org/grpc", "github.com/andybalholm/brotli", "github.com/gorilla/websocket":
 +	case "github.com/goforj/auth", "github.com/goforj/goforj", "google.golang.org/grpc", "github.com/andybalholm/brotli", "github.com/gorilla/websocket":
 diff --git a/internal/forj/project_renderer.go b/internal/forj/project_renderer.go
-index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa89afcca1 100644
+index 86177d76a0d4afa94465513df3424ac186976fac..691965d6000b1bdc1c97f2b66c19bf81d08e0dfe 100644
 --- a/internal/forj/project_renderer.go
 +++ b/internal/forj/project_renderer.go
-@@ -147,14 +147,18 @@ type ProjectRenderer struct {
+@@ -147,14 +147,20 @@ type ProjectRenderer struct {
 -	logger                  *logger.AppLogger
 -	config                  *project.Config
 -	workspace               projectRenderWorkspace
@@ -485,6 +485,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +	wire                      wireTool
 +	removeLegacyQueueDriver   bool
 +	authUsesExistingUserModel bool
++	authPublishModelsNeeded   bool
 +	authFrameworkController   bool
 +	authRouteApps             map[string]bool
 +	authRouteMigrationApps    map[string]bool
@@ -492,8 +493,9 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +	configureModule           func(*ProjectRenderer) error
 +	tidyModule                func(*ProjectRenderer) error
 +	generateWire              func(*ProjectRenderer) error
++	publishPackage            func(string, string, string, bool, bool, io.Writer) error
 +	inspection                *frameworkRenderInventory
-@@ -212,0 +217,8 @@ type templateRenderConfig struct {
+@@ -212,0 +219,8 @@ type templateRenderConfig struct {
 +	AuthUsesOwnedRoutes         bool
 +	AuthRouteController         string
 +	AuthRouteService            string
@@ -502,7 +504,9 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +	AuthOwnsSchema              bool
 +	AuthCleansOAuth             bool
 +	AuthUsesExistingUserModel   bool
-@@ -455,0 +468,12 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
+@@ -359,0 +374 @@ func NewProjectRenderer(logger *logger.AppLogger) *ProjectRenderer {
++	renderer.publishPackage = publishPackageGroup
+@@ -455,0 +471,12 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
 +	if err := p.validateAuthSchemaOwnership(); err != nil {
 +		return err
 +	}
@@ -515,7 +519,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +	if err := p.validateAuthModuleAdoption(projectComponents); err != nil {
 +		return err
 +	}
-@@ -951,0 +976,10 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
+@@ -951,0 +979,10 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
 +				if p.config.Render.AuthModule {
 +					if err := p.writeTemplates([]string{
 +						"internal/auth/grants_module_integration_test.go.tmpl",
@@ -526,20 +530,28 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +						return err
 +					}
 +				}
-@@ -965 +999 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
+@@ -965 +1002 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
 -				return p.seedTypedMigrations(
 +				return p.seedAuthMigrations(
-@@ -988 +1022 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
+@@ -988 +1025 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
 -				return p.seedTypedMigrations(
 +				return p.seedOwnedAuthMigrations(true,
-@@ -1201 +1235 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
+@@ -1147,0 +1185,3 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
++	if err := p.beginAuthModelPublication(); err != nil {
++		return err
++	}
+@@ -1199,0 +1240,3 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
++	if err := p.publishAuthModels(); err != nil {
++		return err
++	}
+@@ -1201 +1244 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
 -	usesTemplHTMX := appRenderStarterKit(p.config, project.DefaultApp()) == project.StarterKitTemplHTMX
 +	usesTemplHTMX := projectUsesTempl(p.config)
-@@ -1237,0 +1272,3 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
+@@ -1237,0 +1281,3 @@ func (p *ProjectRenderer) Render(input ComponentRenderInput) error {
 +	if err := p.saveAuthModuleBaseline(projectComponents); err != nil {
 +		return err
 +	}
-@@ -1353,0 +1391,9 @@ func (p *ProjectRenderer) RenderAppOnly(app project.App, opts makeapp.RenderOpti
+@@ -1353,0 +1400,9 @@ func (p *ProjectRenderer) RenderAppOnly(app project.App, opts makeapp.RenderOpti
 +	if err := p.validateAuthSchemaOwnership(); err != nil {
 +		return err
 +	}
@@ -549,46 +561,63 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +	if err := p.prepareAuthRouteOwnership(); err != nil {
 +		return err
 +	}
-@@ -1406,0 +1453,3 @@ func (p *ProjectRenderer) RenderAppOnly(app project.App, opts makeapp.RenderOpti
+@@ -1406,0 +1462,14 @@ func (p *ProjectRenderer) RenderAppOnly(app project.App, opts makeapp.RenderOpti
++	if p.authPublishModelsNeeded && p.inspection == nil {
++		if err := p.configureModule(p); err != nil {
++			return fmt.Errorf("apply module replaces: %w", err)
++		}
++		if err := p.syncCoreLibraries(); err != nil {
++			return fmt.Errorf("sync core libraries: %w", err)
++		}
++	}
++	if err := p.publishAuthModels(); err != nil {
++		return err
++	}
 +	if err := p.seedModuleAuthSchemas(); err != nil {
 +		return err
 +	}
-@@ -1802,0 +1852 @@ func (p *ProjectRenderer) setAppConfig(name string, components project.Component
+@@ -1802,0 +1872 @@ func (p *ProjectRenderer) setAppConfig(name string, components project.Component
 +		AuthSchemaOwner:   existing.AuthSchemaOwner,
-@@ -2844,0 +2895,6 @@ func (p *ProjectRenderer) renderApp(app project.App) error {
+@@ -2834,0 +2905,3 @@ func (p *ProjectRenderer) renderApp(app project.App) error {
++	if err := p.beginAuthModelPublication(); err != nil {
++		return err
++	}
+@@ -2844,0 +2918,6 @@ func (p *ProjectRenderer) renderApp(app project.App) error {
 +	if err := p.reconcileAuthRouteOwnership(app); err != nil {
 +		return err
 +	}
 +	if err := p.reconcileAuthCleanupOwnership(app); err != nil {
 +		return err
 +	}
-@@ -2992,0 +3049,3 @@ func (p *ProjectRenderer) appFrameworkMappings(app project.App) []templateMappin
+@@ -2992,0 +3072,3 @@ func (p *ProjectRenderer) appFrameworkMappings(app project.App) []templateMappin
 +		if p.config.Render.AuthModule {
 +			mappings = append(mappings, mapTemplateTo("app/auth_schema.go.tmpl", filepath.Join(appDir, "auth_schema_gen.go")))
 +		}
-@@ -3016,0 +3076,11 @@ func (p *ProjectRenderer) appOwnedMappings(app project.App) []templateMapping {
+@@ -3016,0 +3099,9 @@ func (p *ProjectRenderer) appOwnedMappings(app project.App) []templateMapping {
 +	if p.config.Render.AuthModule && components.Auth {
 +		mappings = append(mappings, mapTemplateTo("app/auth.go.tmpl", filepath.Join(appDir, "auth.go")))
 +		if p.authRouteApps[app.Name] {
 +			mappings = append(mappings, mapTemplateTo("app/auth_routes.go.tmpl", filepath.Join(appDir, "auth_routes.go")))
 +		}
 +		if !p.authUsesExistingUserModel {
-+			for _, path := range []string{"internal/users/user.go.tmpl", "internal/users/repository.go.tmpl", "internal/users/auth.go.tmpl"} {
-+				mappings = append(mappings, mapTemplate(path))
-+			}
++			mappings = append(mappings, mapTemplate("internal/users/auth.go.tmpl"))
 +		}
 +	}
-@@ -3156 +3226,4 @@ func (p *ProjectRenderer) syncCoreLibrariesInDir(dir string) error {
+@@ -3156 +3247,4 @@ func (p *ProjectRenderer) syncCoreLibrariesInDir(dir string) error {
 -	if p.config != nil && p.config.Render.StarterKit == project.StarterKitTemplHTMX {
 +	if p.config != nil && p.config.Render.AuthModule && components.Auth && components.HasDatabase() {
 +		modules = append(modules, privateAuthModule+"@"+privateAuthModuleVersion)
 +	}
 +	if p.config != nil && (p.config.Render.StarterKit == project.StarterKitTemplHTMX || projectUsesTempl(p.config)) {
-@@ -3210,0 +3284,3 @@ func coreModulesNeedingSync(path string, desired []string) ([]string, int, error
+@@ -3210,0 +3305,7 @@ func coreModulesNeedingSync(path string, desired []string) ([]string, int, error
 +		if required && module == privateAuthModule && semver.MajorMinor(current) != semver.MajorMinor(version) {
-+			return nil, 0, fmt.Errorf("render.auth_module supports %s %s.x starting at %s; go.mod selects %s", module, semver.MajorMinor(version), version, current)
++			return nil, 0, fmt.Errorf("render.auth_module supports %s %s.x starting at %s; go.mod selects %s", module, semver.MajorMinor(version), privateAuthModuleMinimumVersion, current)
 +		}
-@@ -3855,0 +3932,8 @@ func parseProjectTemplate(tmplPath string, source []byte) (*template.Template, e
++		if required && module == privateAuthModule && semver.Compare(current, privateAuthModuleMinimumVersion) >= 0 {
++			skipped++
++			continue
++		}
+@@ -3855,0 +3957,8 @@ func parseProjectTemplate(tmplPath string, source []byte) (*template.Template, e
 +	case "internal/auth/controller.go.tmpl", "app/auth_routes.go.tmpl":
 +		partial, err := templatesFS.ReadFile("partials/auth-routes.tmpl")
 +		if err != nil {
@@ -597,7 +626,7 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +		if _, err := t.Parse(string(partial)); err != nil {
 +			return nil, err
 +		}
-@@ -3912,0 +3997,10 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
+@@ -3912,0 +4022,10 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
 +	if preserve, err := p.preserveAdoptedAuthFile(destPath, tmpl); err != nil {
 +		return err
 +	} else if preserve {
@@ -608,26 +637,26 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +	if p.config != nil && p.config.Render.AuthModule && (strings.HasPrefix(tmpl, "internal/auth/") || destPath == projectUserBindingSeed) {
 +		atomic = true
 +	}
-@@ -3947 +4041 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
+@@ -3947 +4066 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
 -			return nil
 +			return p.recordAuthTemplateOutput(destPath, tmpl, newContent)
-@@ -3966 +4060 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
+@@ -3966 +4085 @@ func (p *ProjectRenderer) renderTemplateFileWithAtomicWrite(destPath, tmpl strin
 -	return nil
 +	return p.recordAuthTemplateOutput(destPath, tmpl, newContent)
-@@ -4006,0 +4101,3 @@ func (p *ProjectRenderer) prepareTemplateData(tmpl string, data any) (any, error
+@@ -4006,0 +4126,3 @@ func (p *ProjectRenderer) prepareTemplateData(tmpl string, data any) (any, error
 +		config.AuthUsesOwnedRoutes = p.authRouteApps[config.App.Name]
 +		setAuthRouteTemplateValues(tmpl, &config)
 +		config.AuthUsesExistingUserModel = p.authUsesExistingUserModel
-@@ -4007,0 +4105,3 @@ func (p *ProjectRenderer) prepareTemplateData(tmpl string, data any) (any, error
+@@ -4007,0 +4130,3 @@ func (p *ProjectRenderer) prepareTemplateData(tmpl string, data any) (any, error
 +		if config.Render.AuthModule && (strings.HasPrefix(tmpl, "internal/auth/") || strings.HasPrefix(tmpl, "internal/users/")) {
 +			config.Components = config.ProjectComponents
 +		}
-@@ -4045,0 +4146,4 @@ func (w projectRenderWorkspace) templateDataForApp(config *project.Config, app p
+@@ -4045,0 +4171,4 @@ func (w projectRenderWorkspace) templateDataForApp(config *project.Config, app p
 +		AuthSchemaOwner:             authSchemaOwner(config, app),
 +		AuthSchemaOwners:            authSchemaOwners(config),
 +		AuthOwnsSchema:              authSchemaOwner(config, app) == app.Name,
 +		AuthCleansOAuth:             authSchemaCleansOAuth(config, app),
-@@ -4116,0 +4221,17 @@ func appRenderComponents(config *project.Config, app project.App) project.Compon
+@@ -4116,0 +4246,17 @@ func appRenderComponents(config *project.Config, app project.App) project.Compon
 +// projectUsesTempl keeps the shared module runtime aligned with the view compiler
 +// whenever any App selects the server-rendered starter.
 +func projectUsesTempl(config *project.Config) bool {
@@ -647,10 +676,10 @@ index 86177d76a0d4afa94465513df3424ac186976fac..ac649ae8782ef7e2aa731470bc7cfefa
 +
 diff --git a/internal/forj/project_renderer_auth_module.go b/internal/forj/project_renderer_auth_module.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..a08ec066a0e5ece0c46498b3fd8821a83c4ca2e0
+index 0000000000000000000000000000000000000000..a9ad21df6819b6c22af2ff70de857340dd612a0f
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_module.go
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,376 @@
 +package forj
 +
 +import (
@@ -658,7 +687,9 @@ index 0000000000000000000000000000000000000000..a08ec066a0e5ece0c46498b3fd8821a8
 +	"crypto/sha256"
 +	"encoding/hex"
 +	"encoding/json"
++	"errors"
 +	"fmt"
++	"io"
 +	"os"
 +	"path/filepath"
 +	"strings"
@@ -670,7 +701,10 @@ index 0000000000000000000000000000000000000000..a08ec066a0e5ece0c46498b3fd8821a8
 +const privateAuthModule = "github.com/goforj/auth"
 +
 +// privateAuthModuleVersion pins the private integration without requiring an unreleased module lookup.
-+const privateAuthModuleVersion = "v0.0.0-20261210205415-35abcb7d3e25"
++const privateAuthModuleVersion = "v0.0.0-20261211004044-f0fc81e732b8"
++
++// privateAuthModuleMinimumVersion retains the adapter API floor for Projects that already own their models.
++const privateAuthModuleMinimumVersion = "v0.0.0-20261210205415-35abcb7d3e25"
 +
 +// authModuleBaselineFile preserves the last adopted output so future private revisions can upgrade unchanged files.
 +const authModuleBaselineFile = ".goforj.auth_module.json"
@@ -905,15 +939,30 @@ index 0000000000000000000000000000000000000000..a08ec066a0e5ece0c46498b3fd8821a8
 +// projectUserBindingSeed records the fresh Project model choice without claiming subsequent user edits.
 +const projectUserBindingSeed = "internal/users/auth.go"
 +
++// authModelPublication tracks pending publication independently of emitted auth adapter digests.
++const authModelPublication = "goforj/publish/models"
++
 +// prepareAuthUserModel chooses model ownership once before auth generation can create a compatibility facade.
 +func (p *ProjectRenderer) prepareAuthUserModel() error {
 +	p.authUsesExistingUserModel = false
-+	if !p.config.Render.AuthModule {
++	p.authPublishModelsNeeded = false
++	components := project.ProjectComponents(p.config)
++	if !p.config.Render.AuthModule || !components.Auth || !components.HasDatabase() {
 +		return nil
 +	}
 +	baseline, err := p.loadAuthModuleBaseline()
 +	if err != nil {
 +		return err
++	}
++	if state := baseline[authModelPublication]; state != "" {
++		switch state {
++		case "pending":
++			p.authPublishModelsNeeded = true
++		case "published":
++		default:
++			return fmt.Errorf("invalid private auth model publication state %q", state)
++		}
++		return nil
 +	}
 +	if baseline[projectUserBindingSeed] != "" {
 +		return nil
@@ -923,6 +972,49 @@ index 0000000000000000000000000000000000000000..a08ec066a0e5ece0c46498b3fd8821a8
 +		return err
 +	}
 +	p.authUsesExistingUserModel = exists
++	p.authPublishModelsNeeded = !exists
++	return nil
++}
++
++// beginAuthModelPublication makes retries distinguish unfinished publication from older template-seeded Projects.
++func (p *ProjectRenderer) beginAuthModelPublication() error {
++	if !p.authPublishModelsNeeded || p.inspection != nil {
++		return nil
++	}
++	baseline, err := p.loadAuthModuleBaseline()
++	if err != nil {
++		return err
++	}
++	if baseline[authModelPublication] != "" {
++		return nil
++	}
++	baseline[authModelPublication] = "pending"
++	return p.publishAuthModuleBaseline(baseline)
++}
++
++// publishAuthModels uses the selected dependency's starters once, after replacements and module pins are ready.
++func (p *ProjectRenderer) publishAuthModels() error {
++	if !p.authPublishModelsNeeded || p.inspection != nil {
++		return nil
++	}
++	if err := p.beginAuthModelPublication(); err != nil {
++		return err
++	}
++	if err := p.publishPackage(p.workspace.root, privateAuthModule, "models", true, false, io.Discard); err != nil {
++		if errors.Is(err, errPublishGroupMissing) {
++			return fmt.Errorf("publish private auth models: %w; select an auth dependency containing goforj/publish/models (for example, go get %s@%s), then rerun forj render", p.workspace.logicalError(err), privateAuthModule, privateAuthModuleVersion)
++		}
++		return fmt.Errorf("publish private auth models: %w", p.workspace.logicalError(err))
++	}
++	baseline, err := p.loadAuthModuleBaseline()
++	if err != nil {
++		return err
++	}
++	baseline[authModelPublication] = "published"
++	if err := p.publishAuthModuleBaseline(baseline); err != nil {
++		return err
++	}
++	p.authPublishModelsNeeded = false
 +	return nil
 +}
 +
@@ -2020,10 +2112,10 @@ index 0000000000000000000000000000000000000000..18f8b6db96002a347c6c4a441ee3b32f
 +}
 diff --git a/internal/forj/project_renderer_auth_version_test.go b/internal/forj/project_renderer_auth_version_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..de44d1726a87f0c36d080543da53fcdc9b03494f
+index 0000000000000000000000000000000000000000..29d8b22cc2a9ba5481783975f14a9f22a8159e97
 --- /dev/null
 +++ b/internal/forj/project_renderer_auth_version_test.go
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,79 @@
 +package forj
 +
 +import (
@@ -2043,6 +2135,7 @@ index 0000000000000000000000000000000000000000..de44d1726a87f0c36d080543da53fcdc
 +	}{
 +		{"first adoption", "", "", true, false},
 +		{"older private pin", "v0.0.0-20260101000000-aaaaaaaaaaaa", "", true, false},
++		{"existing adapter floor", privateAuthModuleMinimumVersion, "", false, false},
 +		{"current pin", privateAuthModuleVersion, "", false, false},
 +		{"newer private pin", "v0.0.0-20270101000000-bbbbbbbbbbbb", "", false, false},
 +		{"newer patch", "v0.0.1", "", false, false},
@@ -7887,141 +7980,6 @@ index 0000000000000000000000000000000000000000..0599e896cd08aa8f43d8a5a584aa95b8
 +		Timezone: user.Timezone, Locale: user.Locale, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt,
 +	}
 +}
-diff --git a/templates/internal/users/repository.go.tmpl b/templates/internal/users/repository.go.tmpl
-new file mode 100644
-index 0000000000000000000000000000000000000000..26ad869190657348be377ae27b0fce5cfca07b9e
---- /dev/null
-+++ b/templates/internal/users/repository.go.tmpl
-@@ -0,0 +1,90 @@
-+package users
-+
-+import (
-+	"context"
-+	"strings"
-+	"time"
-+
-+	"gorm.io/gorm"
-+)
-+
-+// Repository loads Project accounts without coupling their model to authentication interfaces.
-+type Repository struct{ open func() (*gorm.DB, error) }
-+
-+// NewRepository retains the App's lazy connection provider and leaves lifecycle ownership with the runtime.
-+func NewRepository(open func() (*gorm.DB, error)) *Repository { return &Repository{open: open} }
-+
-+// ByID loads the Project model for trusted domain and operator operations.
-+func (r *Repository) ByID(ctx context.Context, id int64) (*User, error) {
-+	db, err := r.open()
-+	if err != nil {
-+		return nil, err
-+	}
-+	var user User
-+	if err := db.WithContext(ctx).First(&user, id).Error; err != nil {
-+		return nil, err
-+	}
-+	return &user, nil
-+}
-+
-+// Profile reads current eligibility and public fields without selecting credential material.
-+func (r *Repository) Profile(ctx context.Context, id int64) (*User, error) {
-+	db, err := r.open()
-+	if err != nil {
-+		return nil, err
-+	}
-+	var user User
-+	err = db.WithContext(ctx).Select("id, username, email, display_name, avatar_url, active, email_verified_at, last_login_at, last_seen_at, timezone, locale, created_at, updated_at").First(&user, id).Error
-+	if err != nil {
-+		return nil, err
-+	}
-+	return &user, nil
-+}
-+
-+// ByLogin preserves case-insensitive local account lookup while returning the Project's own model.
-+func (r *Repository) ByLogin(ctx context.Context, login string) (*User, error) {
-+	db, err := r.open()
-+	if err != nil {
-+		return nil, err
-+	}
-+	login = strings.ToLower(strings.TrimSpace(login))
-+	if login == "" {
-+		return nil, gorm.ErrRecordNotFound
-+	}
-+	var user User
-+	if err := db.WithContext(ctx).Where("LOWER(username) = ? OR LOWER(email) = ?", login, login).Order("id").Take(&user).Error; err != nil {
-+		return nil, err
-+	}
-+	return &user, nil
-+}
-+
-+// ByEmail checks the recovery-address uniqueness rule without matching a username.
-+func (r *Repository) ByEmail(ctx context.Context, email string) (*User, error) {
-+	db, err := r.open()
-+	if err != nil {
-+		return nil, err
-+	}
-+	email = strings.ToLower(strings.TrimSpace(email))
-+	if email == "" {
-+		return nil, gorm.ErrRecordNotFound
-+	}
-+	var user User
-+	if err := db.WithContext(ctx).Where("LOWER(email) = ?", email).Order("id").Take(&user).Error; err != nil {
-+		return nil, err
-+	}
-+	return &user, nil
-+}
-+
-+// UpdateProfile uses the caller's transaction so profile changes commit with recovery-address invalidation.
-+func (r *Repository) UpdateProfile(ctx context.Context, tx *gorm.DB, id int64, displayName string, now time.Time) error {
-+	return tx.WithContext(ctx).Model(&User{}).Where("id = ?", id).Updates(map[string]any{"display_name": displayName, "last_seen_at": now, "updated_at": now}).Error
-+}
-+
-+// Touch updates activity without saving a previously loaded Project model.
-+func (r *Repository) Touch(ctx context.Context, id int64, now time.Time) error {
-+	db, err := r.open()
-+	if err != nil {
-+		return err
-+	}
-+	return db.WithContext(ctx).Model(&User{}).Where("id = ?", id).Updates(map[string]any{"last_seen_at": now, "updated_at": now}).Error
-+}
-diff --git a/templates/internal/users/user.go.tmpl b/templates/internal/users/user.go.tmpl
-new file mode 100644
-index 0000000000000000000000000000000000000000..a0389514189caa8aa26c132d7982a110b1cfca79
---- /dev/null
-+++ b/templates/internal/users/user.go.tmpl
-@@ -0,0 +1,33 @@
-+package users
-+
-+import "time"
-+
-+// User is the Project-owned account model. Add domain fields and migrations here.
-+type User struct {
-+	ID                  int64      `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-+	Username            string     `gorm:"column:username" json:"username"`
-+	Email               string     `gorm:"column:email" json:"email"`
-+	DisplayName         string     `gorm:"column:display_name" json:"display_name"`
-+	AvatarURL           string     `gorm:"column:avatar_url" json:"avatar_url"`
-+	PasswordHash        string     `gorm:"column:password_hash" json:"-"`
-+	Active              bool       `gorm:"column:active" json:"active"`
-+	FailedLoginAttempts int        `gorm:"column:failed_login_attempts" json:"failed_login_attempts"`
-+	EmailVerifiedAt     *time.Time `gorm:"column:email_verified_at" json:"email_verified_at"`
-+	LastLoginAt         *time.Time `gorm:"column:last_login_at" json:"last_login_at"`
-+	LastSeenAt          *time.Time `gorm:"column:last_seen_at" json:"last_seen_at"`
-+	LockedUntil         *time.Time `gorm:"column:locked_until" json:"locked_until"`
-+	Timezone            string     `gorm:"column:timezone" json:"timezone"`
-+	Locale              string     `gorm:"column:locale" json:"locale"`
-+	CreatedAt           time.Time  `gorm:"column:created_at" json:"created_at"`
-+	UpdatedAt           time.Time  `gorm:"column:updated_at" json:"updated_at"`
-+}
-+
-+// TableName returns the database table name for users.
-+func (*User) TableName() string {
-+	return "users"
-+}
-+
-+// Relationships returns generated relationship metadata for model tooling.
-+func (*User) Relationships() []string {
-+	return []string{}
-+}
 diff --git a/templates/migrations/builtin/2026_12_10_000001_auth_grant_bindings.go b/templates/migrations/builtin/2026_12_10_000001_auth_grant_bindings.go
 new file mode 100644
 index 0000000000000000000000000000000000000000..b95de489f76e7502b98dc71770a9259b08f3ff35
@@ -8418,3 +8376,1177 @@ index 0447deb5375d224f9dde176c2e924c48ca7f7daf..3e180c798ee1d873546a51e1b709afc7
 + }
 +}
 +{{- end }}
+diff --git a/internal/forj/package_publish.go b/internal/forj/package_publish.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d947fce06da8b011a6f4cd16fb06c11154a3b617
+--- /dev/null
++++ b/internal/forj/package_publish.go
+@@ -0,0 +1,254 @@
++package forj
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"io"
++	"io/fs"
++	"os"
++	"path"
++	"path/filepath"
++	"strings"
++
++	"github.com/pmezard/go-difflib/difflib"
++)
++
++// PackagePublishCmd copies a selected dependency's starter files into a Project.
++type PackagePublishCmd struct {
++	Module string `arg:"" help:"Go module already selected by this Project."`
++	Group  string `required:"" help:"Directory name under the module's goforj/publish directory."`
++	Diff   bool   `help:"Show the proposed source changes."`
++	Apply  bool   `help:"Create missing files after checking every destination."`
++}
++
++// Signature registers the publisher as a native command available before the App builds.
++func (*PackagePublishCmd) Signature() string {
++	return `name:"package:publish" help:"Preview or copy a package's starter files into this Project"`
++}
++
++// Run uses the invoking Project's module selection and writes only with --apply.
++func (cmd *PackagePublishCmd) Run() error {
++	root, err := os.Getwd()
++	if err != nil {
++		return err
++	}
++	return publishPackageGroup(root, cmd.Module, cmd.Group, cmd.Apply, cmd.Diff, os.Stdout)
++}
++
++// publishFile holds the exact incoming bytes compared against an existing Project file.
++type publishFile struct {
++	name     string
++	incoming []byte
++	existing []byte
++	exists   bool
++}
++
++// publishPackageGroup plans the entire group before creating any files. Every installation
++// uses an exclusive link so a concurrent writer can never lose a destination to a rename.
++func publishPackageGroup(root, name, group string, apply, showDiff bool, output io.Writer) error {
++	if !fs.ValidPath(group) || strings.ContainsAny(group, "/\\:") || strings.HasPrefix(group, ".") {
++		return fmt.Errorf("invalid publish group %q", group)
++	}
++	dir, err := selectedPackageDir(root, name)
++	if err != nil {
++		return err
++	}
++	source, err := os.OpenRoot(dir)
++	if err != nil {
++		return err
++	}
++	defer source.Close()
++	project, err := os.OpenRoot(root)
++	if err != nil {
++		return err
++	}
++	defer project.Close()
++	prefix := path.Join("goforj", "publish", group)
++	if err := checkPublishParents(source, prefix+"/file"); err != nil {
++		return err
++	}
++	files, err := planPublishGroup(source, project, prefix)
++	if err != nil {
++		return fmt.Errorf("%s group %s: %w", name, group, err)
++	}
++	var missing []publishFile
++	var conflicts []string
++	for _, file := range files {
++		status := "unchanged"
++		if !file.exists {
++			status = "create"
++			missing = append(missing, file)
++		} else if !bytes.Equal(file.incoming, file.existing) {
++			status = "conflict"
++			conflicts = append(conflicts, file.name)
++		}
++		if _, err := fmt.Fprintln(output, status, file.name); err != nil {
++			return err
++		}
++		if showDiff && status != "unchanged" {
++			if err := printPublishDiff(output, file); err != nil {
++				return err
++			}
++		}
++	}
++	if !apply || len(missing) == 0 && len(conflicts) == 0 {
++		return nil
++	}
++	if len(conflicts) > 0 {
++		return fmt.Errorf("preserve existing Project files: %s", strings.Join(conflicts, ", "))
++	}
++	return installPublishFiles(project, missing)
++}
++
++// errPublishGroupMissing distinguishes a dependency version without starters from a conflicting Project file.
++var errPublishGroupMissing = errors.New("publish group missing")
++
++// planPublishGroup requires ordinary files on both sides of the copy and checks every
++// destination first so a conflict in the last file leaves the whole Project untouched.
++func planPublishGroup(source, project *os.Root, prefix string) ([]publishFile, error) {
++	var files []publishFile
++	err := fs.WalkDir(source.FS(), prefix, func(name string, entry fs.DirEntry, err error) error {
++		if name == prefix && errors.Is(err, fs.ErrNotExist) {
++			return fmt.Errorf("%w: %s", errPublishGroupMissing, prefix)
++		}
++		if err != nil {
++			return err
++		}
++		if name == prefix {
++			if !entry.IsDir() {
++				return fmt.Errorf("%s is not a group directory", prefix)
++			}
++			return nil
++		}
++		rel := strings.TrimPrefix(name, prefix+"/")
++		base := entry.Name()
++		if strings.HasPrefix(base, ".") || !filepath.IsLocal(rel) || strings.ContainsAny(rel, "\\:") || base == "go.mod" || base == "go.sum" || base == "go.work" || base == "go.work.sum" {
++			return fmt.Errorf("reserved publish path %s", rel)
++		}
++		if entry.IsDir() {
++			return nil
++		}
++		if !entry.Type().IsRegular() {
++			return fmt.Errorf("expected regular source file: %s", rel)
++		}
++		incoming, err := source.ReadFile(filepath.FromSlash(name))
++		if err != nil {
++			return err
++		}
++		if err := checkPublishParents(project, rel); err != nil {
++			return err
++		}
++		item := publishFile{name: rel, incoming: incoming}
++		info, err := project.Lstat(filepath.FromSlash(rel))
++		switch {
++		case err == nil:
++			if !info.Mode().IsRegular() {
++				return fmt.Errorf("expected regular Project file: %s", rel)
++			}
++			item.exists = true
++			item.existing, err = project.ReadFile(filepath.FromSlash(rel))
++			if err != nil {
++				return err
++			}
++		case !errors.Is(err, fs.ErrNotExist):
++			return err
++		}
++		files = append(files, item)
++		return nil
++	})
++	if err != nil {
++		return nil, err
++	}
++	if len(files) == 0 {
++		return nil, fmt.Errorf("empty group directory %s", prefix)
++	}
++	return files, nil
++}
++
++// checkPublishParents keeps a group bound to the named Project paths, even when a local
++// replacement contains links that point back inside the source tree.
++func checkPublishParents(root *os.Root, name string) error {
++	parent := ""
++	for _, part := range strings.Split(path.Dir(name), "/") {
++		parent = path.Join(parent, part)
++		info, err := root.Lstat(filepath.FromSlash(parent))
++		if errors.Is(err, fs.ErrNotExist) {
++			return nil
++		}
++		if err != nil {
++			return err
++		}
++		if !info.IsDir() {
++			return fmt.Errorf("expected directory at %s", parent)
++		}
++	}
++	return nil
++}
++
++// printPublishDiff previews text verbatim and avoids streaming binary contents to the terminal.
++func printPublishDiff(out io.Writer, file publishFile) error {
++	if bytes.IndexByte(file.incoming, 0) >= 0 || bytes.IndexByte(file.existing, 0) >= 0 {
++		_, err := fmt.Fprintln(out, "Binary file:", file.name)
++		return err
++	}
++	before := "a/" + file.name
++	if !file.exists {
++		before = "/dev/null"
++	}
++	return difflib.WriteUnifiedDiff(out, difflib.UnifiedDiff{
++		A: publishDiffLines(file.existing), B: publishDiffLines(file.incoming),
++		FromFile: before, ToFile: "b/" + file.name, Context: 3,
++	})
++}
++
++// publishDiffLines preserves an empty input and represents an unterminated final line in unified diff format.
++func publishDiffLines(data []byte) []string {
++	lines := make([]string, 0)
++	for line := range strings.Lines(string(data)) {
++		if !strings.HasSuffix(line, "\n") {
++			line += "\n\\ No newline at end of file\n"
++		}
++		lines = append(lines, line)
++	}
++	return lines
++}
++
++// installPublishFiles stages complete contents on the Project filesystem. Retrying after
++// an interruption accepts identical installed files and completes the rest of the group.
++func installPublishFiles(project *os.Root, files []publishFile) error {
++	stage, err := os.MkdirTemp(project.Name(), ".forj-publish-*")
++	if err != nil {
++		return err
++	}
++	defer os.RemoveAll(stage)
++	for i, file := range files {
++		if err := os.WriteFile(filepath.Join(stage, fmt.Sprint(i)), file.incoming, 0644); err != nil {
++			return err
++		}
++	}
++	for i, file := range files {
++		dest := filepath.FromSlash(file.name)
++		if err := checkPublishParents(project, file.name); err != nil {
++			return err
++		}
++		if err := project.MkdirAll(filepath.Dir(dest), 0755); err != nil {
++			return err
++		}
++		err := project.Link(filepath.Join(filepath.Base(stage), fmt.Sprint(i)), dest)
++		if errors.Is(err, fs.ErrExist) {
++			// A concurrent publisher can finish the same file after our preflight.
++			info, statErr := project.Lstat(dest)
++			if statErr == nil && info.Mode().IsRegular() {
++				current, readErr := project.ReadFile(dest)
++				if readErr == nil && bytes.Equal(current, file.incoming) {
++					continue
++				}
++			}
++		}
++		if err != nil {
++			return fmt.Errorf("create %s: %w", file.name, err)
++		}
++	}
++	return nil
++}
+diff --git a/internal/forj/package_publish_module.go b/internal/forj/package_publish_module.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..520447b6c9027f825a3a488344307ffe5ae245a5
+--- /dev/null
++++ b/internal/forj/package_publish_module.go
+@@ -0,0 +1,223 @@
++package forj
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io/fs"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++
++	"golang.org/x/mod/modfile"
++	"golang.org/x/mod/module"
++)
++
++// selectedPackageLoc describes the exact source selected by Go, including replacements.
++type selectedPackageLoc struct {
++	Path    string
++	Version string
++	Dir     string
++	Error   string
++}
++
++// selectedPackageDir isolates Go's writable metadata while preserving the Project's
++// workspace graph and the original base directories of local replacements.
++func selectedPackageDir(root, name string) (string, error) {
++	if err := module.CheckPath(name); err != nil {
++		return "", err
++	}
++	root, err := filepath.Abs(root)
++	if err != nil {
++		return "", err
++	}
++	root, err = filepath.EvalSymlinks(root)
++	if err != nil {
++		return "", err
++	}
++	projectInfo, err := os.Stat(root)
++	if err != nil {
++		return "", err
++	}
++	scratch, err := os.MkdirTemp("", "forj-package-module-*")
++	if err != nil {
++		return "", err
++	}
++	defer os.RemoveAll(scratch)
++	run := func(dir, work string, target any, args ...string) error {
++		cmd := exec.Command("go", args...)
++		cmd.Dir = dir
++		cmd.Env = append(cmd.Environ(), "GOWORK="+work)
++		var stderr bytes.Buffer
++		cmd.Stderr = &stderr
++		data, runErr := cmd.Output()
++		if target != nil && len(data) > 0 {
++			if err := json.Unmarshal(data, target); err != nil && runErr == nil {
++				return err
++			}
++		}
++		if runErr != nil {
++			var result selectedPackageLoc
++			_ = json.Unmarshal(data, &result)
++			detail := strings.TrimSpace(stderr.String())
++			if result.Error != "" {
++				detail = strings.TrimSpace(detail + "\n" + result.Error)
++			}
++			return fmt.Errorf("resolve package %s: %w: %s", name, runErr, detail)
++		}
++		return nil
++	}
++	env := exec.Command("go", "env", "GOWORK")
++	env.Dir = root
++	workData, err := env.Output()
++	if err != nil {
++		return "", fmt.Errorf("find Go workspace: %w", err)
++	}
++	work := strings.TrimSpace(string(workData))
++	projectDir := filepath.Join(scratch, "project")
++	projectName, err := copyPublishModule(root, projectDir)
++	if err != nil {
++		return "", err
++	}
++	if projectName == name {
++		return "", fmt.Errorf("%s must be a selected dependency", name)
++	}
++	originalDirs := map[string]string{projectDir: root}
++	if work != "" && work != "off" {
++		data, err := os.ReadFile(work)
++		if err != nil {
++			return "", err
++		}
++		config, err := modfile.ParseWork(work, data, nil)
++		if err != nil {
++			return "", err
++		}
++		base := filepath.Dir(work)
++		for i, use := range config.Use {
++			original, err := filepath.EvalSymlinks(publishAbsolutePath(base, use.Path))
++			if err != nil {
++				return "", err
++			}
++			destination := filepath.Join(scratch, fmt.Sprintf("module-%d", i))
++			if original == root {
++				destination = projectDir
++			} else if _, err := copyPublishModule(original, destination); err != nil {
++				return "", err
++			}
++			originalDirs[destination] = original
++			if err := config.AddUse(destination, use.ModulePath); err != nil {
++				return "", err
++			}
++			if err := config.DropUse(use.Path); err != nil {
++				return "", err
++			}
++		}
++		for _, replacement := range config.Replace {
++			if replacement.New.Version == "" {
++				if err := config.AddReplace(replacement.Old.Path, replacement.Old.Version, publishAbsolutePath(base, replacement.New.Path), ""); err != nil {
++					return "", err
++				}
++			}
++		}
++		work = filepath.Join(scratch, "go.work")
++		if err := os.WriteFile(work, modfile.Format(config.Syntax), 0600); err != nil {
++			return "", err
++		}
++		sum, err := os.ReadFile(filepath.Join(base, "go.work.sum"))
++		if err == nil {
++			err = os.WriteFile(work+".sum", sum, 0600)
++		}
++		if err != nil && !errors.Is(err, fs.ErrNotExist) {
++			return "", err
++		}
++	} else {
++		work = "off"
++	}
++	var selected struct {
++		selectedPackageLoc
++		Replace *selectedPackageLoc
++	}
++	if err := run(projectDir, work, &selected, "list", "-mod=readonly", "-m", "-json", name); err != nil {
++		return "", err
++	}
++	if selected.Path != name {
++		return "", fmt.Errorf("%s must be a selected dependency", name)
++	}
++	loc := selected.selectedPackageLoc
++	if selected.Replace != nil {
++		loc = *selected.Replace
++	}
++	if original, ok := originalDirs[loc.Dir]; ok {
++		loc.Dir = original
++	}
++	if loc.Dir == "" {
++		if loc.Version == "" {
++			return "", fmt.Errorf("no source directory for %s", name)
++		}
++		// Downloads use the selected version and checksum evidence from every workspace module.
++		if err := run(projectDir, work, &loc, "mod", "download", "-json", loc.Path+"@"+loc.Version); err != nil {
++			return "", err
++		}
++	}
++	if loc.Dir == "" {
++		return "", fmt.Errorf("Go returned no source directory for %s", name)
++	}
++	sourceInfo, err := os.Stat(loc.Dir)
++	if err != nil {
++		return "", err
++	}
++	if os.SameFile(projectInfo, sourceInfo) {
++		return "", fmt.Errorf("%s resolves to the Project itself", name)
++	}
++	return loc.Dir, nil
++}
++
++// copyPublishModule preserves module metadata without moving relative replacements.
++func copyPublishModule(source, destination string) (string, error) {
++	data, err := os.ReadFile(filepath.Join(source, "go.mod"))
++	if err != nil {
++		return "", err
++	}
++	config, err := modfile.Parse(filepath.Join(source, "go.mod"), data, nil)
++	if err != nil {
++		return "", err
++	}
++	if config.Module == nil {
++		return "", fmt.Errorf("no module directive in %s", source)
++	}
++	for _, replacement := range config.Replace {
++		if replacement.New.Version == "" {
++			if err := config.AddReplace(replacement.Old.Path, replacement.Old.Version, publishAbsolutePath(source, replacement.New.Path), ""); err != nil {
++				return "", err
++			}
++		}
++	}
++	data, err = config.Format()
++	if err != nil {
++		return "", err
++	}
++	if err := os.MkdirAll(destination, 0700); err != nil {
++		return "", err
++	}
++	if err := os.WriteFile(filepath.Join(destination, "go.mod"), data, 0600); err != nil {
++		return "", err
++	}
++	sum, err := os.ReadFile(filepath.Join(source, "go.sum"))
++	if err == nil {
++		err = os.WriteFile(filepath.Join(destination, "go.sum"), sum, 0600)
++	}
++	if err != nil && !errors.Is(err, fs.ErrNotExist) {
++		return "", err
++	}
++	return config.Module.Mod.Path, nil
++}
++
++// publishAbsolutePath retains the original base directory of a Go configuration path.
++func publishAbsolutePath(base, name string) string {
++	if filepath.IsAbs(name) {
++		return filepath.Clean(name)
++	}
++	return filepath.Join(base, name)
++}
+diff --git a/internal/forj/package_publish_module_test.go b/internal/forj/package_publish_module_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a71c343c893e930156928a67e8946e2d829cbdbd
+--- /dev/null
++++ b/internal/forj/package_publish_module_test.go
+@@ -0,0 +1,253 @@
++package forj
++
++import (
++	"archive/zip"
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++// TestSelectedPackageDirLocal proves local replacements keep their Project-relative base.
++func TestSelectedPackageDirLocal(t *testing.T) {
++	t.Setenv("GOWORK", "off")
++	t.Setenv("GOPROXY", "off")
++	root := t.TempDir()
++	project := filepath.Join(root, "project")
++	dependency := filepath.Join(root, "dependency")
++	writeProjectRendererTestFile(t, filepath.Join(project, "go.mod"), "module example.com/project\n\ngo 1.27.0\nrequire example.com/dependency v1.0.0\nreplace example.com/dependency => ../dependency\nreplace example.com/alias => .\nrequire example.com/alias v1.0.0\n")
++	writeProjectRendererTestFile(t, filepath.Join(dependency, "go.mod"), "module example.com/dependency\n\ngo 1.27.0\n")
++	before := publishModuleMetadata(t, root)
++	got, err := selectedPackageDir(project, "example.com/dependency")
++	if err != nil || !samePublishDirectory(got, dependency) {
++		t.Fatalf("selected directory = %q, %v; want %q", got, err, dependency)
++	}
++	if _, err := selectedPackageDir(project, "example.com/project"); err == nil {
++		t.Fatal("Project module accepted")
++	}
++	if _, err := selectedPackageDir(project, "example.com/unselected"); err == nil {
++		t.Fatal("unselected module accepted")
++	}
++	if _, err := selectedPackageDir(project, "example.com/alias"); err == nil || !strings.Contains(err.Error(), "Project itself") {
++		t.Fatalf("Project replacement accepted: %v", err)
++	}
++	assertPublishModuleMetadata(t, root, before)
++}
++
++// TestSelectedPackageDirWorkspace proves workspace selection and replacements use original sources.
++func TestSelectedPackageDirWorkspace(t *testing.T) {
++	t.Setenv("GOWORK", "")
++	t.Setenv("GOPROXY", "off")
++	root := t.TempDir()
++	project := filepath.Join(root, "project")
++	sibling := filepath.Join(root, "sibling")
++	replacement := filepath.Join(root, "replacement")
++	writeProjectRendererTestFile(t, filepath.Join(project, "go.mod"), "module example.com/project\n\ngo 1.27.0\nrequire example.com/dependency v1.0.0\nreplace example.com/dependency v1.0.0 => ../older\n")
++	writeProjectRendererTestFile(t, filepath.Join(sibling, "go.mod"), "module example.com/sibling\n\ngo 1.27.0\nrequire example.com/dependency v1.2.0\n")
++	writeProjectRendererTestFile(t, filepath.Join(replacement, "go.mod"), "module example.com/dependency\n\ngo 1.27.0\n")
++	writeProjectRendererTestFile(t, filepath.Join(root, "go.work"), "go 1.27.0\nuse (\n ./project\n ./sibling\n)\nreplace example.com/dependency v1.2.0 => ./replacement\n")
++	writeProjectRendererTestFile(t, filepath.Join(root, "older", "go.mod"), "module example.com/dependency\n\ngo 1.27.0\n")
++	before := publishModuleMetadata(t, root)
++	for name, want := range map[string]string{"example.com/sibling": sibling, "example.com/dependency": replacement} {
++		got, err := selectedPackageDir(project, name)
++		if err != nil || !samePublishDirectory(got, want) {
++			t.Fatalf("%s directory = %q, %v; want %q", name, got, err, want)
++		}
++	}
++	if _, err := selectedPackageDir(project, "example.com/project"); err == nil {
++		t.Fatal("Project module accepted")
++	}
++	assertPublishModuleMetadata(t, root, before)
++}
++
++// TestSelectedPackageDirSymlink follows Go's physical working directory semantics.
++func TestSelectedPackageDirSymlink(t *testing.T) {
++	for _, workspace := range []bool{false, true} {
++		t.Run(fmt.Sprint(workspace), func(t *testing.T) {
++			t.Setenv("GOWORK", "off")
++			t.Setenv("GOPROXY", "off")
++			root := t.TempDir()
++			project := filepath.Join(root, "project")
++			dependency := filepath.Join(root, "dependency")
++			writeProjectRendererTestFile(t, filepath.Join(project, "go.mod"), "module example.com/project\n\ngo 1.27.0\nrequire example.com/dependency v1.0.0\nreplace example.com/dependency => ../dependency\n")
++			writeProjectRendererTestFile(t, filepath.Join(dependency, "go.mod"), "module example.com/dependency\n\ngo 1.27.0\n")
++			if workspace {
++				t.Setenv("GOWORK", "")
++				writeProjectRendererTestFile(t, filepath.Join(root, "go.work"), "go 1.27.0\nuse (\n ./project\n ./dependency\n)\n")
++			}
++			alias := filepath.Join(t.TempDir(), "project-link")
++			if err := os.Symlink(project, alias); err != nil {
++				t.Fatal(err)
++			}
++			before := publishModuleMetadata(t, root)
++			cmd := exec.Command("go", "list", "-mod=readonly", "-m", "-json", "example.com/dependency")
++			cmd.Dir = project
++			data, err := cmd.Output()
++			if err != nil {
++				t.Fatalf("Go oracle: %v", err)
++			}
++			var expected selectedPackageLoc
++			if err := json.Unmarshal(data, &expected); err != nil {
++				t.Fatal(err)
++			}
++			got, err := selectedPackageDir(alias, "example.com/dependency")
++			if err != nil || !samePublishDirectory(got, expected.Dir) {
++				t.Fatalf("selected directory = %q, %v; Go returned %q", got, err, expected.Dir)
++			}
++			assertPublishModuleMetadata(t, root, before)
++		})
++	}
++}
++
++// TestSelectedPackageDirColdDownload verifies exact selected versions and JSON download errors offline.
++func TestSelectedPackageDirColdDownload(t *testing.T) {
++	t.Setenv("GOWORK", "off")
++	t.Setenv("GOSUMDB", "off")
++	t.Setenv("GOMODCACHE", publishModuleCache(t))
++	root := t.TempDir()
++	proxy := filepath.Join(root, "proxy")
++	t.Setenv("GOPROXY", "file://"+filepath.ToSlash(proxy))
++	moduleDir := filepath.Join(proxy, "example.com", "dependency", "@v")
++	mod := "module example.com/dependency\n\ngo 1.27.0\n"
++	writeProjectRendererTestFile(t, filepath.Join(moduleDir, "v1.2.0.mod"), mod)
++	writeProjectRendererTestFile(t, filepath.Join(moduleDir, "v1.2.0.info"), `{"Version":"v1.2.0","Time":"2026-01-01T00:00:00Z"}`)
++	var archive bytes.Buffer
++	writer := zip.NewWriter(&archive)
++	for name, contents := range map[string]string{"go.mod": mod, "goforj/publish/models/model.go": "package models\n"} {
++		entry, err := writer.Create("example.com/dependency@v1.2.0/" + name)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, err := entry.Write([]byte(contents)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := writer.Close(); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(moduleDir, "v1.2.0.zip"), archive.Bytes(), 0600); err != nil {
++		t.Fatal(err)
++	}
++	project := filepath.Join(root, "project")
++	writeProjectRendererTestFile(t, filepath.Join(project, "go.mod"), "module example.com/project\n\ngo 1.27.0\nrequire example.com/dependency v1.2.0\n")
++	before := publishModuleMetadata(t, project)
++	got, err := selectedPackageDir(project, "example.com/dependency")
++	if err != nil {
++		t.Fatal(err)
++	}
++	data, err := os.ReadFile(filepath.Join(got, "goforj/publish/models/model.go"))
++	if err != nil || string(data) != "package models\n" {
++		t.Fatalf("downloaded source = %q, %v", data, err)
++	}
++	assertPublishModuleMetadata(t, project, before)
++	for _, evidence := range []string{"none", "sibling/go.sum", "go.work.sum"} {
++		t.Run(evidence, func(t *testing.T) {
++			workspace := t.TempDir()
++			active := filepath.Join(workspace, "project")
++			writeProjectRendererTestFile(t, filepath.Join(active, "go.mod"), "module example.com/workproject\n\ngo 1.27.0\nrequire example.com/dependency v1.2.0\n")
++			writeProjectRendererTestFile(t, filepath.Join(workspace, "sibling", "go.mod"), "module example.com/sibling\n\ngo 1.27.0\nrequire example.com/dependency v1.2.0\n")
++			writeProjectRendererTestFile(t, filepath.Join(workspace, "go.work"), "go 1.27.0\nuse (\n ./project\n ./sibling\n)\n")
++			t.Setenv("GOWORK", filepath.Join(workspace, "go.work"))
++			if evidence != "none" {
++				writeProjectRendererTestFile(t, filepath.Join(workspace, evidence), "example.com/dependency v1.2.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n")
++				t.Setenv("GOMODCACHE", publishModuleCache(t))
++				oracle := exec.Command("go", "mod", "download", "-json", "example.com/dependency@v1.2.0")
++				oracle.Dir = active
++				output, err := oracle.CombinedOutput()
++				if err == nil || !strings.Contains(string(output), "checksum mismatch") {
++					t.Fatalf("Go oracle did not reject checksum: %v: %s", err, output)
++				}
++			}
++			metadata := publishModuleMetadata(t, workspace)
++			t.Setenv("GOMODCACHE", publishModuleCache(t))
++			got, err := selectedPackageDir(active, "example.com/dependency")
++			if evidence == "none" {
++				if err != nil {
++					t.Fatalf("cold workspace download: %v", err)
++				}
++				if _, err := os.Stat(filepath.Join(got, "goforj/publish/models/model.go")); err != nil {
++					t.Fatal(err)
++				}
++			} else if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
++				t.Fatalf("workspace checksum evidence ignored: %v", err)
++			}
++			assertPublishModuleMetadata(t, workspace, metadata)
++		})
++	}
++	if err := os.Remove(filepath.Join(moduleDir, "v1.2.0.zip")); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("GOMODCACHE", publishModuleCache(t))
++	if _, err := selectedPackageDir(project, "example.com/dependency"); err == nil || !strings.Contains(err.Error(), "v1.2.0.zip") {
++		t.Fatalf("missing download diagnostic: %v", err)
++	}
++	assertPublishModuleMetadata(t, project, before)
++}
++
++// publishModuleMetadata records all files so resolution cannot quietly create sums.
++func publishModuleMetadata(t *testing.T, root string) map[string]string {
++	t.Helper()
++	files := map[string]string{}
++	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		if entry.IsDir() {
++			return nil
++		}
++		data, err := os.ReadFile(path)
++		if err != nil {
++			return err
++		}
++		files[path] = string(data)
++		return nil
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return files
++}
++
++// assertPublishModuleMetadata rejects both edits and newly created metadata.
++func assertPublishModuleMetadata(t *testing.T, root string, before map[string]string) {
++	t.Helper()
++	after := publishModuleMetadata(t, root)
++	if len(after) != len(before) {
++		t.Fatalf("resolution changed file count: %d to %d", len(before), len(after))
++	}
++	for path, data := range before {
++		if after[path] != data {
++			t.Fatalf("resolution changed %s", path)
++		}
++	}
++}
++
++// publishModuleCache isolates cold downloads and allows normal temporary cleanup.
++func publishModuleCache(t *testing.T) string {
++	t.Helper()
++	t.Setenv("GOFLAGS", "-modcacherw")
++	cache, err := os.MkdirTemp("/tmp", "forj-publish-cache-*")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() {
++		if err := os.RemoveAll(cache); err != nil {
++			t.Error(err)
++		}
++	})
++	return cache
++}
++
++// samePublishDirectory compares source identity despite platform path aliases.
++func samePublishDirectory(left, right string) bool {
++	a, err := os.Stat(left)
++	if err != nil {
++		return false
++	}
++	b, err := os.Stat(right)
++	return err == nil && os.SameFile(a, b)
++}
+diff --git a/internal/forj/package_publish_test.go b/internal/forj/package_publish_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..153df345fff1353836b4f3489f670358b8aa713d
+--- /dev/null
++++ b/internal/forj/package_publish_test.go
+@@ -0,0 +1,151 @@
++package forj
++
++import (
++	"bytes"
++	"errors"
++	"io"
++	"io/fs"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++)
++
++// publishRoot anchors read and write assertions to a fresh, isolated directory.
++func publishRoot(t *testing.T) *os.Root {
++	t.Helper()
++	root, err := os.OpenRoot(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { root.Close() })
++	return root
++}
++
++// writePublishFixture creates a package source file or a Project-owned destination.
++func writePublishFixture(t *testing.T, root *os.Root, name, body string) {
++	t.Helper()
++	if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
++		t.Fatal(err)
++	}
++	if err := root.WriteFile(name, []byte(body), 0644); err != nil {
++		t.Fatal(err)
++	}
++}
++
++// TestPackagePublishPreflight requires ordinary, unambiguous files in the source and destination.
++func TestPackagePublishPreflight(t *testing.T) {
++	const group = "goforj/publish/widgets"
++	for _, tc := range []struct {
++		name, path    string
++		link, project bool
++	}{
++		{"hidden source", ".config/settings", false, false},
++		{"module input", "nested/go.mod", false, false},
++		{"source link", "widget.go", true, false},
++		{"destination link", "widgets/widget.go", true, true},
++		{"destination parent link", "widgets", true, true},
++		{"destination parent file", "widgets", false, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			source, destination := publishRoot(t), publishRoot(t)
++			writePublishFixture(t, source, group+"/widgets/widget.go", "package widgets\n")
++			target, name := source, filepath.Join(group, tc.path)
++			if tc.project {
++				target, name = destination, tc.path
++			}
++			if tc.link {
++				if err := target.MkdirAll(filepath.Dir(name), 0755); err != nil {
++					t.Fatal(err)
++				}
++				if err := target.Symlink("missing", name); err != nil {
++					t.Fatal(err)
++				}
++			} else {
++				writePublishFixture(t, target, name, "owned")
++			}
++			if _, err := planPublishGroup(source, destination, group); err == nil {
++				t.Fatal("expected preflight error")
++			}
++		})
++	}
++	empty := publishRoot(t)
++	if _, err := planPublishGroup(empty, publishRoot(t), group); !errors.Is(err, errPublishGroupMissing) {
++		t.Fatalf("expected missing group: %v", err)
++	}
++	if err := empty.MkdirAll(group, 0755); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := planPublishGroup(empty, publishRoot(t), group); err == nil {
++		t.Fatal("expected empty group error")
++	}
++	for _, name := range []string{"", ".", "../models", "/models", "a/b", "a\\b"} {
++		if err := publishPackageGroup(empty.Name(), "example.org/package", name, false, false, io.Discard); err == nil || !strings.Contains(err.Error(), "invalid publish group") {
++			t.Fatalf("invalid group %q: %v", name, err)
++		}
++	}
++}
++
++// TestPackagePublishLateConflict keeps a Project file created between planning and installation.
++func TestPackagePublishLateConflict(t *testing.T) {
++	project := publishRoot(t)
++	writePublishFixture(t, project, "widget.go", "owner\n")
++	err := installPublishFiles(project, []publishFile{{name: "widget.go", incoming: []byte("package widgets\n")}})
++	if !errors.Is(err, fs.ErrExist) {
++		t.Fatalf("expected exclusive create: %v", err)
++	}
++	data, err := project.ReadFile("widget.go")
++	if err != nil || string(data) != "owner\n" {
++		t.Fatalf("lost owner file: %q, %v", data, err)
++	}
++}
++
++// TestPackagePublishDiff checks the preview against git for additions and an unterminated Project file.
++func TestPackagePublishDiff(t *testing.T) {
++	project := publishRoot(t)
++	for _, file := range []publishFile{
++		{name: "new.txt", incoming: []byte("hello\n")},
++		{name: "custom.txt", exists: true, existing: []byte("mine"), incoming: []byte("mine\nmore")},
++	} {
++		if file.exists {
++			writePublishFixture(t, project, file.name, string(file.existing))
++		}
++		var out bytes.Buffer
++		if err := printPublishDiff(&out, file); err != nil {
++			t.Fatal(err)
++		}
++		cmd := exec.Command("git", "apply", "--check", "-")
++		cmd.Dir = project.Name()
++		cmd.Stdin = &out
++		if detail, err := cmd.CombinedOutput(); err != nil {
++			t.Fatalf("unusable diff for %s: %s: %v", file.name, detail, err)
++		}
++	}
++	var out bytes.Buffer
++	if err := printPublishDiff(&out, publishFile{name: "icon.bin", incoming: []byte{0}}); err != nil || out.String() != "Binary file: icon.bin\n" {
++		t.Fatalf("binary preview: %q %v", out.String(), err)
++	}
++}
++
++// TestPackagePublishResume finishes a partially installed group without rewriting its first file.
++func TestPackagePublishResume(t *testing.T) {
++	project := publishRoot(t)
++	writePublishFixture(t, project, "first.go", "owned")
++	before, err := project.Stat("first.go")
++	if err != nil {
++		t.Fatal(err)
++	}
++	files := []publishFile{{name: "first.go", incoming: []byte("owned")}, {name: "second.go", incoming: []byte("complete")}}
++	if err := installPublishFiles(project, files); err != nil {
++		t.Fatal(err)
++	}
++	after, err := project.Stat("first.go")
++	if err != nil || !os.SameFile(before, after) {
++		t.Fatal("replaced existing file")
++	}
++	data, err := project.ReadFile("second.go")
++	if err != nil || string(data) != "complete" {
++		t.Fatalf("missing successor: %q, %v", data, err)
++	}
++}
+diff --git a/internal/forj/project_render_workspace_test.go b/internal/forj/project_render_workspace_test.go
+index ec4e76a6f8daff402af7fc2401592e7fb8a697c3..56232354741314e2e1465c8189d1216a4a7eefd3 100644
+--- a/internal/forj/project_render_workspace_test.go
++++ b/internal/forj/project_render_workspace_test.go
+@@ -5,0 +6 @@ import (
++	"io"
+@@ -103,0 +105,15 @@ func unitProjectRenderer(t *testing.T) *ProjectRenderer {
++	renderer.publishPackage = func(root, module, group string, apply, showDiff bool, out io.Writer) error {
++		for _, path := range []string{"internal/users/user.go", "internal/users/repository.go"} {
++			path = filepath.Join(root, path)
++			if content, err := os.ReadFile(path); err == nil {
++				if string(content) != "package users\n" {
++					return fmt.Errorf("test publication conflict: %s", path)
++				}
++				continue
++			} else if !os.IsNotExist(err) {
++				return err
++			}
++			writeProjectRendererTestFile(t, path, "package users\n")
++		}
++		return nil
++	}
+diff --git a/internal/forj/project_renderer_auth_publish_test.go b/internal/forj/project_renderer_auth_publish_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..48ca17fea690a38cb829f4af317deb88b801d8dd
+--- /dev/null
++++ b/internal/forj/project_renderer_auth_publish_test.go
+@@ -0,0 +1,235 @@
++package forj
++
++import (
++	"errors"
++	"io"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/goforj/goforj/internal/coredeps"
++	"github.com/goforj/goforj/internal/forj/makeapp"
++	"github.com/goforj/goforj/internal/projectupgrade"
++	"github.com/goforj/goforj/project"
++)
++
++// TestAuthModelPublicationLifetime proves the first render publishes after module setup and later renders preserve domain ownership.
++func TestAuthModelPublicationLifetime(t *testing.T) {
++	renderer := authOwnershipRenderer(t, "")
++	renderer.config.Apps = nil
++	root := renderer.workspace.root
++	writeProjectRendererTestFile(t, filepath.Join(root, "go.mod"), "module example.com/ownership\n")
++	if err := writeProjectConfig(filepath.Join(root, ".goforj.yml"), renderer.config); err != nil {
++		t.Fatal(err)
++	}
++	if err := renderer.prepareAuthUserModel(); err != nil {
++		t.Fatal(err)
++	}
++	if err := renderer.renderApp(project.DefaultApp()); err != nil {
++		t.Fatal(err)
++	}
++	publish := renderer.publishPackage
++	calls := 0
++	renderer.publishPackage = func(gotRoot, module, group string, apply, showDiff bool, out io.Writer) error {
++		calls++
++		if gotRoot != root || module != privateAuthModule || group != "models" || !apply || showDiff {
++			t.Fatalf("publication request = %q %q %q %v %v", gotRoot, module, group, apply, showDiff)
++		}
++		state, err := readGoModModuleState(filepath.Join(root, "go.mod"))
++		if err != nil || state.requires[privateAuthModule] != privateAuthModuleVersion || !state.replaces["github.com/goforj/goforj"] {
++			t.Fatalf("publication preceded module setup: %+v, %v", state, err)
++		}
++		baseline, err := renderer.loadAuthModuleBaseline()
++		if err != nil || baseline[authModelPublication] != "pending" {
++			t.Fatalf("publication lacks pending retry evidence: %v, %v", baseline, err)
++		}
++		return publish(gotRoot, module, group, apply, showDiff, out)
++	}
++	tidyCalls := 0
++	renderer.tidyModule = func(active *ProjectRenderer) error {
++		tidyCalls++
++		if _, err := os.Stat(active.workspace.path("internal/users/user.go")); tidyCalls == 1 && err != nil {
++			t.Fatalf("tidy preceded model publication: %v", err)
++		}
++		return nil
++	}
++	input := ComponentRenderInput{root: root, components: renderer.config.Render.Components, skipWire: true}
++	if err := renderer.Render(input); err != nil {
++		t.Fatal(err)
++	}
++	if calls != 1 {
++		t.Fatalf("first render publication calls = %d", calls)
++	}
++	user := filepath.Join(root, "internal/users/user.go")
++	repository := filepath.Join(root, "internal/users/repository.go")
++	if err := os.Rename(user, filepath.Join(root, "internal/users/account.go")); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Remove(repository); err != nil {
++		t.Fatal(err)
++	}
++	writeProjectRendererTestFile(t, filepath.Join(root, "internal/users/account.go"), "package users\n// Owner model.\n")
++	for range 2 {
++		if err := renderer.Render(input); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := renderer.renderApp(project.DefaultNamedApp("staff")); err != nil {
++		t.Fatal(err)
++	}
++	if calls != 1 {
++		t.Fatalf("owned model republished %d times", calls)
++	}
++	for _, path := range []string{user, repository} {
++		if _, err := os.Stat(path); !os.IsNotExist(err) {
++			t.Fatalf("rerender restored removed model %s: %v", path, err)
++		}
++	}
++	assertProjectRendererFileContains(t, filepath.Join(root, "internal/users/account.go"), "Owner model")
++}
++
++// TestAuthModelPublicationInterrupted retries publication independently of the generated auth binding evidence.
++func TestAuthModelPublicationInterrupted(t *testing.T) {
++	renderer := authOwnershipRenderer(t, "")
++	root := renderer.workspace.root
++	writeProjectRendererTestFile(t, filepath.Join(root, "go.mod"), "module example.com/ownership\n")
++	if err := writeProjectConfig(filepath.Join(root, ".goforj.yml"), renderer.config); err != nil {
++		t.Fatal(err)
++	}
++	if err := renderer.prepareAuthUserModel(); err != nil {
++		t.Fatal(err)
++	}
++	if err := renderer.renderApp(project.DefaultApp()); err != nil {
++		t.Fatal(err)
++	}
++	publish := renderer.publishPackage
++	renderer.publishPackage = func(string, string, string, bool, bool, io.Writer) error {
++		writeProjectRendererTestFile(t, filepath.Join(root, "internal/users/user.go"), "package users\n")
++		return errors.New("interrupted publication")
++	}
++	input := ComponentRenderInput{root: root, components: renderer.config.Render.Components, skipWire: true}
++	if err := renderer.Render(input); err == nil || !strings.Contains(err.Error(), "interrupted publication") || strings.Contains(err.Error(), "go get") {
++		t.Fatalf("publication failure = %v", err)
++	}
++	baseline, err := renderer.loadAuthModuleBaseline()
++	if err != nil || baseline[authModelPublication] != "pending" || baseline[projectUserBindingSeed] == "" {
++		t.Fatalf("interrupted publication evidence = %v, %v", baseline, err)
++	}
++	retry := unitProjectRenderer(t)
++	retry.publishPackage = publish
++	if err := retry.Render(input); err != nil {
++		t.Fatalf("publication retry: %v", err)
++	}
++	assertProjectRendererFileContains(t, filepath.Join(root, "internal/users/user.go"), "package users")
++	assertProjectRendererTestFile(t, filepath.Join(root, "internal/users/repository.go"))
++	baseline, err = renderer.loadAuthModuleBaseline()
++	if err != nil || baseline[authModelPublication] != "published" {
++		t.Fatalf("completed publication evidence = %v, %v", baseline, err)
++	}
++}
++
++// TestAuthModelPublicationSelection preserves older seeds, legacy adoption, and offline inspection.
++func TestAuthModelPublicationSelection(t *testing.T) {
++	for _, mode := range []string{"older seeds", "legacy adoption", "inspection", "invalid state"} {
++		t.Run(mode, func(t *testing.T) {
++			renderer := authOwnershipRenderer(t, "")
++			switch mode {
++			case "older seeds":
++				if err := renderer.publishAuthModuleBaseline(map[string]string{projectUserBindingSeed: "older-seed-digest"}); err != nil {
++					t.Fatal(err)
++				}
++			case "legacy adoption":
++				writeProjectRendererTestFile(t, renderer.workspace.path("internal/auth/user.go"), "package auth\n")
++			case "inspection":
++				renderer.inspection = &frameworkRenderInventory{artifacts: map[string]projectupgrade.Artifact{}}
++			case "invalid state":
++				if err := renderer.publishAuthModuleBaseline(map[string]string{authModelPublication: "unknown"}); err != nil {
++					t.Fatal(err)
++				}
++			}
++			err := renderer.prepareAuthUserModel()
++			if mode == "invalid state" {
++				if err == nil || !strings.Contains(err.Error(), "publication state") {
++					t.Fatalf("invalid state = %v", err)
++				}
++				return
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			renderer.publishPackage = func(string, string, string, bool, bool, io.Writer) error {
++				t.Fatal("owned or inspected model reached publisher")
++				return nil
++			}
++			if err := renderer.beginAuthModelPublication(); err != nil {
++				t.Fatal(err)
++			}
++			if err := renderer.publishAuthModels(); err != nil {
++				t.Fatal(err)
++			}
++			if mode == "inspection" {
++				if _, err := os.Stat(renderer.workspace.path(authModuleBaselineFile)); !os.IsNotExist(err) {
++					t.Fatalf("inspection wrote publication state: %v", err)
++				}
++			}
++		})
++	}
++}
++
++// TestAuthModelPublicationMissingStarters preserves the selected adapter and explains how to select a source with model starters.
++func TestAuthModelPublicationMissingStarters(t *testing.T) {
++	renderer := authOwnershipRenderer(t, "")
++	module := "module example.com/ownership\nrequire " + privateAuthModule + " " + privateAuthModuleMinimumVersion + "\n"
++	writeProjectRendererTestFile(t, renderer.workspace.path("go.mod"), module)
++	if err := renderer.prepareAuthUserModel(); err != nil {
++		t.Fatal(err)
++	}
++	renderer.publishPackage = func(string, string, string, bool, bool, io.Writer) error {
++		return errPublishGroupMissing
++	}
++	err := renderer.publishAuthModels()
++	if err == nil || !strings.Contains(err.Error(), "go get "+privateAuthModule+"@"+privateAuthModuleVersion) {
++		t.Fatalf("missing starter diagnostic = %v", err)
++	}
++	got, err := renderer.workspace.readFile("go.mod")
++	if err != nil || string(got) != module {
++		t.Fatalf("missing starters changed owner pin: %s, %v", got, err)
++	}
++	baseline, err := renderer.loadAuthModuleBaseline()
++	if err != nil || baseline[authModelPublication] != "pending" {
++		t.Fatalf("missing starters lost retry evidence: %v, %v", baseline, err)
++	}
++}
++
++// TestAuthModelPublicationAppOnlyRetry configures missing dependencies before a narrow render resumes pending publication.
++func TestAuthModelPublicationAppOnlyRetry(t *testing.T) {
++	renderer := authOwnershipRenderer(t, "")
++	renderer.config.Apps = nil
++	root := renderer.workspace.root
++	t.Chdir(root)
++	module := "module example.com/ownership\nrequire github.com/goforj/goforj " + coredeps.FrameworkModuleMinimum + "\n"
++	writeProjectRendererTestFile(t, filepath.Join(root, "go.mod"), module)
++	if err := writeProjectConfig(filepath.Join(root, ".goforj.yml"), renderer.config); err != nil {
++		t.Fatal(err)
++	}
++	if err := renderer.publishAuthModuleBaseline(map[string]string{authModelPublication: "pending", projectUserBindingSeed: "emitted-binding"}); err != nil {
++		t.Fatal(err)
++	}
++	publish := renderer.publishPackage
++	calls := 0
++	renderer.publishPackage = func(root, module, group string, apply, showDiff bool, out io.Writer) error {
++		calls++
++		state, err := readGoModModuleState(filepath.Join(root, "go.mod"))
++		if err != nil || state.requires[privateAuthModule] != privateAuthModuleVersion || !state.replaces["github.com/goforj/goforj"] {
++			t.Fatalf("narrow retry preceded dependency setup: %+v, %v", state, err)
++		}
++		return publish(root, module, group, apply, showDiff, out)
++	}
++	if err := renderer.RenderAppOnly(project.DefaultApp(), makeapp.RenderOptions{SkipWire: true}); err != nil {
++		t.Fatal(err)
++	}
++	if calls != 1 {
++		t.Fatalf("narrow retry publications = %d", calls)
++	}
++}
+diff --git a/internal/forj/root_cmd.go b/internal/forj/root_cmd.go
+index 9970251fa663cdd27f4b7f1b7432b5286297d1ee..99bdef9470ae56627345cc2d38b36496ad2b2591 100644
+--- a/internal/forj/root_cmd.go
++++ b/internal/forj/root_cmd.go
+@@ -51,0 +52 @@ type RootCmd struct {
++	PackagePublishCmd         PackagePublishCmd               `cmd:""`

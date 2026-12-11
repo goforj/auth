@@ -48,7 +48,12 @@ jobs:
         working-directory: framework
         run: |
           go test ./internal/apiindex ./project
-          go test ./internal/forj -run 'Test(AuthModule|PrivateAuth|ProjectUsesTempl|SyncCoreLibrariesAddsTempl)'
+          go test ./internal/forj -run 'Test(PackagePublish|SelectedPackageDir|AuthModelPublication|AuthModule|PrivateAuth|ProjectUsesTempl|SyncCoreLibrariesAddsTempl)'
+      - name: Verify package publication with two independent modules
+        if: matrix.fixture == 'multi-app'
+        run: |
+          (cd framework && go build -o "$RUNNER_TEMP/publish-forj" ./cmd/forj)
+          python3 integration/package-publish.py --forj "$RUNNER_TEMP/publish-forj"
       - name: Exercise the generated Project
         env:
           GH_TOKEN: ${{ github.token }}

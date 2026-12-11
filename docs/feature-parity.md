@@ -36,6 +36,7 @@ Use a checked box only when the behavior has a reproducible test. Keep the modul
 
 ## App and framework adoption
 
+- [x] Publish the model and repository from the selected auth module. Preview and publish a second module through the same private CLI. Keep a renamed, edited account model through rerender and multi-App builds. [Two-package CLI check](../integration/package-publish.py) · [Multi-App check](../integration/multi-app.sh)
 - [x] Mount the default browser routes and replace one handler. Preserve cookies, error payloads, route-specific middleware, public profile shape, and the existing current-user facade. Handlers can read a principal from standard Go context. [Four-App route and OpenAPI test](../integration/multi-app.sh)
 - [x] Prove bootstrap, operator commands, cleanup scheduling, route listing, OpenAPI, starter UI, and metrics in the private generated integration. [Multi-App check](../integration/multi-app.sh) · [Browser frontends](../integration/starter-project.py) · [Metrics assertion](../integration/operator-workflow.py)
 - [x] Adopt a stock legacy Project explicitly. Preserve edited and unknown-baseline files. Record forward migration inputs, grant invalidation rules, deployment order, and rollback compatibility. [Upgrade and preservation tests](../integration/upgrade.sh) · [Deployment order](../authgorm/migrations/README.md)
