@@ -8,11 +8,12 @@ work=$(mktemp -d)
 cp -R examples/goforj-web "$work/accounts"
 cd "$work/accounts"
 export GOWORK=off
-go mod edit -module=example.com/accounts -replace="github.com/goforj/auth=$auth_src"
+go mod edit -module=example.com/accounts
+"$auth_src/integration/use-local-gorm.sh" "$auth_src"
 go run -mod=readonly .
 ```
 
-The local replacement selects the exact checkout you copied the example from. The [consumer test](../integration/consumer.sh) runs these steps and compares the result with the [expected responses](../examples/goforj-web/output.txt). Once the version you want is available, remove the replacement and select that version in place of `v0.0.0` before deploying.
+The helper points the core, GORM, and GORM session modules at the same checkout. The [consumer test](../integration/consumer.sh) runs these steps and compares the result with the [expected responses](../examples/goforj-web/output.txt). Before deploying, [remove the local replacements and select a published revision](generated-projects.md#maintain-a-local-copy).
 
 The program creates Alice, starts an HTTPS server on a temporary loopback port, and sends requests through a cookie jar. After logout, the client resends a saved copy of both cookies. A 401 confirms that the server revoked the session. The program then closes the server and database.
 
@@ -46,7 +47,7 @@ cp -R examples/provider-sign-in "$work/provider"
 cd "$work/provider"
 export GOWORK=off
 go mod init example.com/provider
-go mod edit -require=github.com/goforj/auth@v0.0.0 -replace="github.com/goforj/auth=$auth_src"
+"$auth_src/integration/use-local-gorm.sh" "$auth_src"
 go mod tidy
 go run -mod=readonly .
 ```

@@ -33,5 +33,5 @@ Pass the verified account ID directly to the handler. A bearer request has no br
 Run the [test with a real browser session and deterministic bearer fixtures](../examples/browser-authentication/bearer_test.go) from the auth checkout.
 
 ```sh
-go test -race ./examples/browser-authentication -run TestSessionlessAccount
+go -C examples test -race ./browser-authentication -run TestSessionlessAccount
 ```

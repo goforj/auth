@@ -14,6 +14,11 @@ jobs:
         with:
           go-version: stable
       - run: make check-generated check-modules
+      - name: Upgrade an external consumer and install each driver independently
+        env:
+          GOPRIVATE: github.com/goforj/auth
+          AUTH_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./scripts/check-driver-upgrade.sh "$AUTH_REF"
       - run: make vet
       - run: make test
       - run: make test-integration

@@ -104,11 +104,16 @@ The adapters use `int64` account IDs. [Map public UUIDs and scope logins by orga
 
 ## Install in your app
 
-Run this in your Go module. The library requires Go 1.25 or later.
+Use Go 1.25 or later. Choose the command for your App. Each driver brings in the core module.
 
-```sh
-go get github.com/goforj/auth
-```
+| App | Install |
+| --- | --- |
+| Custom storage or handler tests | `go get github.com/goforj/auth` |
+| GORM | `go get github.com/goforj/auth/authgorm` |
+| PostgreSQL with `database/sql` | `go get github.com/goforj/auth/authsql` |
+| PostgreSQL with provider sign-in | `go get github.com/goforj/auth/oauthflow/oauthsql` |
+
+Already using auth? [Upgrade the core and drivers together](docs/adapters.md#upgrade-from-the-single-module). Existing import paths stay the same.
 
 Apply the [browser and lifetime migrations](docs/adapters.md#migrate-the-session-table) before using `auth.NewBrowser`. Keep the [signing key](examples/internal/demo/tokens.go) stable across replicas. Existing GORM entry points keep their original schema requirements.
 
@@ -350,6 +355,6 @@ Give each issuer a unique lowercase route name such as `staff` or `slack`. Auth 
 ## Development
 
 ```sh
-make test test-integration vet
+make check-modules test test-integration vet
 make generate check-generated
 ```

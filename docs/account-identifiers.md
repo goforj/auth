@@ -27,5 +27,5 @@ Recovery lookup, OAuth linking, signup, and session eligibility also need an una
 Run the check from the auth checkout.
 
 ```sh
-go test -race ./examples/login-audit -run TestOrganizationLogin
+go -C examples test -race ./login-audit -run TestOrganizationLogin
 ```
