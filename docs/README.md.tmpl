@@ -79,19 +79,11 @@ Apply your migrations before serving requests. The GORM services support SQLite,
 
 ## Runnable examples
 
-Run any of these from the checkout. Each uses SQLite and runs offline once Go has downloaded the dependencies.
+Use the [quick start](#quick-start) command with any example directory in place of `goforj-web`. Each program uses SQLite and runs offline once Go has downloaded the dependencies.
 
-```sh
-go -C examples/goforj-web run .           # Sign in through a GoForj web route.
-go run ./examples/browser-authentication  # Protect a net/http route, refresh cookies, and log out.
-go run ./examples/invited-member          # Enroll a member using an invitation.
-go run ./examples/password-recovery       # Reset a password and revoke the previous session.
-go run ./examples/email-verification      # Deliver a verification link and redeem it.
-go run ./examples/provider-clients        # Build a redirect with each built-in provider.
-go run ./examples/slack-oidc              # Discover Slack and verify a signed fixture ID token.
-go run ./examples/provider-sign-in        # Link, sign in, list connections, and unlink.
-go run ./examples/browser-session         # Create, authenticate, rotate, and revoke a session.
-```
+- Sign in with [GoForj Web](examples/goforj-web/main.go) or [net/http](examples/browser-authentication/main.go), then try the [browser session lifecycle](examples/browser-session/main.go).
+- [Invite a member](examples/invited-member/main.go), [verify an email](examples/email-verification/main.go), or [reset a password](examples/password-recovery/main.go).
+- [Configure provider clients](examples/provider-clients/main.go), [verify a Slack ID token](examples/slack-oidc/main.go), or [link a sign-in provider](examples/provider-sign-in/main.go).
 
 ## API index
 

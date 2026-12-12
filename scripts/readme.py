@@ -52,10 +52,10 @@ def excerpt(path, start):
 def render_page():
     page = (root / "docs/README.md.tmpl").read_text()
     programs = {path.parent.name for path in (root / "examples").glob("*/main.go")}
-    commands = set(re.findall(r"^go run \./examples/([\w-]+)", page, re.MULTILINE))
-    commands.update(re.findall(r"^go -C examples/([\w-]+) run \.(?=\s|$)", page, re.MULTILINE))
-    if programs != commands or programs != {example for _, example, _, _ in sections}:
-        raise SystemExit("Each runnable example needs a command and an indexed excerpt")
+    catalog = page.partition("## Runnable examples\n")[2].partition("\n## ")[0]
+    links = set(re.findall(r"\]\(examples/([\w-]+)/main\.go\)", catalog))
+    if programs != links or programs != {example for _, example, _, _ in sections}:
+        raise SystemExit("Each runnable example needs a source link and an indexed excerpt")
     groups = {}
     for category, example, start, names in sections:
         body = excerpt(root / "examples" / example / "main.go", start)
