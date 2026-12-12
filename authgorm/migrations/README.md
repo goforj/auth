@@ -18,6 +18,14 @@ Use `ReplacePassword` for trusted operator resets. Use `ResetPassword` for a del
 
 Requests commit grants before calling `GrantDelivery`. Delivery failure leaves the committed grant usable and appears only in `GrantRequestResult.DeliveryError` for private reporting. Return the same public accepted response for missing, inactive, throttled, delivered, and delivery-failed reset requests. Keep infrastructure errors private. `ExposeTokens` defaults to false and is an explicit local development setting. A throttled request leaves the previous grant untouched. An accepted resend invalidates the previous grant before delivery.
 
+### Retry a failed delivery
+
+If a mail provider is unavailable, retry the original delivery through your mailer. The database stores a digest, so it cannot reconstruct the link. A durable queue must protect the original message as a credential. Restrict access, encrypt stored messages, deduplicate retries, and discard expired messages. Suppress obsolete retries when an accepted resend replaces the grant. Never log the link, the message body, or the transport error text.
+
+If the message never reached the queue and the original token is gone, wait for the resend throttle to expire and request a new link. An immediate request may return the same public response without sending anything. Do not enable token exposure to recover a lost message.
+
+`GrantDelivery` runs after commit. Enqueuing in this callback leaves a window between commit and enqueue. If the Project needs atomic message creation, it must own the transaction that writes both the state change and a protected outbox record. The delivery callback alone cannot provide that guarantee.
+
 ## MySQL session timestamp precision
 
 The stock MySQL session table records whole seconds. An App with a 500 ms idle timeout can therefore reject an active session. Apply `000003_session_precision.mysql.sql` before enabling database-backed activity checks that require fractional seconds. The migration widens the existing timestamp columns to microsecond precision and preserves session IDs, refresh digests, indexes, and foreign keys. SQLite and PostgreSQL already record fractional seconds.

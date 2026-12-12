@@ -6,6 +6,7 @@ require (
 	github.com/goforj/auth v0.0.0
 	github.com/goforj/web v0.8.0
 	github.com/labstack/echo/v5 v5.4.7
+	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.2
 )
 
@@ -21,7 +22,6 @@ require (
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	gorm.io/driver/sqlite v1.6.0 // indirect
 )
 
 replace github.com/goforj/auth => ../..

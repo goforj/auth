@@ -22,6 +22,15 @@ func main() { demo.Run(run, demo.Accounts) }
 
 // run enrolls a local account, signs it in, and uses its cookies on a protected route.
 func run(ctx context.Context, db *gorm.DB) error {
+	mux, err := browserRoutes(ctx, db)
+	if err != nil {
+		return err
+	}
+	return tryLogin(mux)
+}
+
+// browserRoutes builds the cookie routes shared by the example and the API key test.
+func browserRoutes(ctx context.Context, db *gorm.DB) (*http.ServeMux, error) {
 	open := func() (*gorm.DB, error) { return db, nil }
 	enrollment := authgorm.NewEnrollment(open, auth.PasswordPolicy{MinLength: 12})
 	credentials := auth.LocalCredentials{
@@ -29,24 +38,17 @@ func run(ctx context.Context, db *gorm.DB) error {
 		Password: "example-only password", Active: true,
 	}
 	if _, err := enrollment.CreateLocal(ctx, credentials, authgorm.CreateAccount); err != nil {
-		return err
+		return nil, err
 	}
 	const idle = 30 * time.Minute
 	const accessTTL = 15 * time.Minute
 	signer, err := demo.Signer()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{}).
 		WithBrowserSessions(idle)
-	authenticate := func(ctx context.Context, input auth.LoginInput) (string, authweb.SessionTokens, error) {
-		result, err := login.Authenticate(ctx, input)
-		if err != nil {
-			return "", authweb.SessionTokens{}, err
-		}
-		tokens, err := demo.Tokens(signer, result, accessTTL)
-		return result.Username, tokens, err
-	}
+	authenticate := login.BrowserLogin(signer, accessTTL)
 	// example:browser-service
 	policy := authgorm.BrowserPolicy{AccessTTL: accessTTL, SessionTTL: 24 * time.Hour, IdleTTL: idle}
 	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer, policy)
@@ -62,7 +64,11 @@ func run(ctx context.Context, db *gorm.DB) error {
 	mux.Handle("POST /refresh", authweb.RefreshHandler(cookies, browser.Refresh, directClient))
 	mux.Handle("POST /logout", protect(authweb.LogoutHandler(cookies, sessions.Revoke)))
 	// example:end-http-routes
-	return tryLogin(mux)
+	mux.Handle("GET /account", protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, _ := auth.FromContext(r.Context())
+		showAccount(w, principal.AccountID)
+	})))
+	return mux, nil
 }
 
 // showProfile renders the public account view populated by Protect.

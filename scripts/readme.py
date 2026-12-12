@@ -7,7 +7,10 @@ from textwrap import dedent
 root = Path(__file__).resolve().parents[1]
 # Each row identifies the runnable source and the API calls demonstrated in its marked excerpt.
 sections = (
-    ("GoForj web", "goforj-web", "web-login", ("Login",)),
+    ("GoForj web", "goforj-web", "web-login", ("NewBrowser", "LoginWithCookies")),
+    ("Handler tests", "acting-as", "acting-as", ("ActingAs",)),
+    ("Account adapters", "login-audit", "audit", ("LocalAccounts.CompleteLogin",)),
+    ("Account adapters", "login-audit", "profile-login", ("AuthenticateBrowser",)),
     ("Enrollment", "invited-member", "enroll", ("NewEnrollment", "CreateLocal")),
     ("Password login", "password-recovery", "login", ("NewLocalAuthentication", "Authenticate")),
     ("net/http routes", "browser-authentication", "http-routes", ("Protect", "LoginHandler", "RefreshHandler", "LogoutHandler")),
@@ -19,6 +22,9 @@ sections = (
     ("Email verification", "email-verification", "verify-email", ("RequestEmailVerification", "VerifyEmail")),
     ("Provider accounts", "provider-sign-in", "oauth", ("NewOAuth",)),
     ("Provider accounts", "provider-sign-in", "begin-link", ("Begin",)),
+    ("Provider accounts", "provider-sign-in", "provider-browser", ("CompleteBrowser",)),
+    ("Provider accounts", "provider-sign-in", "write-binding", ("WriteOAuthBinding",)),
+    ("Provider accounts", "provider-sign-in", "take-binding", ("TakeOAuthBinding",)),
     ("Provider accounts", "provider-sign-in", "complete-link", ("Complete",)),
     ("Provider accounts", "provider-sign-in", "connections", ("Identities",)),
     ("Provider accounts", "provider-sign-in", "unlink", ("Unlink",)),
@@ -58,7 +64,8 @@ def render_page():
         raise SystemExit("Each runnable example needs a source link and an indexed excerpt")
     groups = {}
     for category, example, start, names in sections:
-        body = excerpt(root / "examples" / example / "main.go", start)
+        source = {"audit": "audit.go", "write-binding": "provider.go", "take-binding": "provider.go"}.get(start, "main.go")
+        body = excerpt(root / "examples" / example / source, start)
         slot = "{{" + start + "}}"
         title = "### " + " · ".join(names) + "\n"
         headings = re.findall(r"^#{1,6} .+$", page.partition(slot)[0], re.MULTILINE)
@@ -78,6 +85,8 @@ def render_page():
     rows = ["| Category | Functions |", "| ---: | :--- |"]
     rows.extend(f"| **{category}** | {' · '.join(links)} |" for category, links in groups.items())
     page = page.replace("{{index}}", "\n".join(rows))
+    audit = excerpt(root / "examples/login-audit/main.go", "audit-binding")
+    page = page.replace("{{audit-binding}}", f"```go\n{audit}\n```")
     bindings = excerpt(root / "integration/testdata/custommembers/app/auth.go", "member-bindings")
     page = page.replace("{{member-bindings}}", f"```go\n{bindings}\n```")
     output = (root / "examples/goforj-web/output.txt").read_text().rstrip()
@@ -105,7 +114,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
-    files = {"README.md": render_page()}
+    files = {
+        "README.md": render_page(),
+        "examples/provider-sign-in/setup.go": "// Code generated from examples/goforj-web/setup.go by make generate. DO NOT EDIT.\n"
+        + (root / "examples/goforj-web/setup.go").read_text(),
+        "examples/provider-sign-in/accounts.sql": "-- Generated from examples/internal/demo by make generate.\n"
+        + (root / "examples/internal/demo/accounts.sql").read_text()
+        + (root / "examples/internal/demo/oauth.sql").read_text(),
+        "examples/goforj-web/accounts.sql": "-- Generated from examples/internal/demo/accounts.sql by make generate.\n"
+        + (root / "examples/internal/demo/accounts.sql").read_text()
+        + (root / "authgorm/migrations/000005_session_lifetime.sqlite.sql").read_text(),
+    }
     go_version = re.search(r"^go (\S+)$", (root / "go.mod").read_text(), re.MULTILINE)[1]
     for name, label, value, color in (
         ("license", "license", "MIT", "#0074ad"),

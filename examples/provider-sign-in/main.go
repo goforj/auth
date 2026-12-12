@@ -4,20 +4,24 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/goforj/auth"
 	"github.com/goforj/auth/authgorm"
-	"github.com/goforj/auth/examples/internal/demo"
 	"github.com/goforj/auth/session"
 	"gorm.io/gorm"
 )
 
 // main runs both browser flows with a local stand-in for the provider.
-func main() { demo.Run(run, demo.Accounts, demo.OAuthStates) }
+func main() {
+	if err := start(); err != nil {
+		log.Fatal(err)
+	}
+}
 
 // run starts with a password session. The second sign-in uses only the linked provider.
-func run(ctx context.Context, db *gorm.DB) error {
+func run(ctx context.Context, db *gorm.DB, signer *session.AccessTokens) error {
 	open := func() (*gorm.DB, error) { return db, nil }
 	if err := db.AutoMigrate(&authgorm.OAuthIdentity{}); err != nil {
 		return err
@@ -32,24 +36,18 @@ func run(ctx context.Context, db *gorm.DB) error {
 	}
 	// example:end-oauth
 	const idle = 30 * time.Minute
+	const accessTTL = 15 * time.Minute
 	flows = flows.WithBrowserSessions(idle)
-	signer, err := demo.Signer()
-	if err != nil {
-		return err
-	}
 	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), signer,
-		authgorm.BrowserPolicy{IdleTTL: idle})
+		authgorm.BrowserPolicy{IdleTTL: idle, AccessTTL: accessTTL})
 	account := auth.LocalCredentials{Username: "alice", Email: "alice@example.test", Password: "example-only password", Active: true}
 	enrollment := authgorm.NewEnrollment(open, auth.PasswordPolicy{MinLength: 12})
 	if _, err := enrollment.CreateLocal(ctx, account, authgorm.CreateAccount); err != nil {
 		return err
 	}
 	login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{}).WithBrowserSessions(idle)
-	local, err := login.Authenticate(ctx, auth.LoginInput{Login: account.Email, Password: account.Password})
-	if err != nil {
-		return err
-	}
-	tokens, err := demo.Tokens(signer, local, 15*time.Minute)
+	authenticate := login.BrowserLogin(signer, accessTTL)
+	_, tokens, err := authenticate(ctx, auth.LoginInput{Login: account.Email, Password: account.Password})
 	if err != nil {
 		return err
 	}
@@ -73,14 +71,12 @@ func run(ctx context.Context, db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	result, err := flows.Complete(ctx, provider, callback)
+	// example:provider-browser
+	result, issued, err := flows.CompleteBrowser(ctx, provider, callback, signer, accessTTL, nil)
 	if err != nil {
 		return err
 	}
-	issued, err := demo.Tokens(signer, result.Login, 15*time.Minute)
-	if err != nil {
-		return err
-	}
+	// example:end-provider-browser
 	// example:browser-account
 	verified, err := browser.Authenticate(ctx, issued.AccessToken, issued.RefreshToken, session.Client{})
 	if err != nil {

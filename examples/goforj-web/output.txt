@@ -1,2 +1,6 @@
 Incorrect password: 401
 Signed in: 200 alice
+Refreshed: 204
+Profile: 200 alice
+Signed out: 204
+Old cookies: 401

@@ -28,12 +28,20 @@ func tryLogin(mux *http.ServeMux) error {
 	if err != nil {
 		return err
 	}
-	if _, err := visit(mux, "POST", "/logout", "", renewed.Result().Cookies(), http.StatusNoContent); err != nil {
+	successor := renewed.Result().Cookies()
+	if _, err := visit(mux, "GET", "/me", "", successor, http.StatusOK); err != nil {
 		return err
 	}
-	// Resend the original cookies to verify that the stored session was revoked.
-	_, err = visit(mux, "GET", "/me", "", issued, http.StatusUnauthorized)
-	return err
+	if _, err := visit(mux, "POST", "/logout", "", successor, http.StatusNoContent); err != nil {
+		return err
+	}
+	// Both pairs refer to the same revoked session.
+	for _, pair := range [][]*http.Cookie{issued, successor} {
+		if _, err := visit(mux, "GET", "/me", "", pair, http.StatusUnauthorized); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // visit dispatches an HTTPS request through the same mux a deployed server would use.

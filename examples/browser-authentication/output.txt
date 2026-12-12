@@ -3,5 +3,7 @@ POST /login 200
 GET /me 200
 Profile: Alice
 POST /refresh 204
+GET /me 200
 POST /logout 204
+GET /me 401
 GET /me 401

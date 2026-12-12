@@ -18,30 +18,27 @@
 </p>
 <!-- goforj:navigation:end -->
 
-Start with the stock `users` table or use account adapters to sign people in against your existing schema. Your app owns its models, migrations, signup flow, and authorization rules. Password checks, account recovery, and browser sessions can then be upgraded together with `go get`.
-
-Using PostgreSQL through `database/sql`? [Choose a store](docs/adapters.md#choose-a-store) for password login, registration, recovery and optional OAuth. The [session migration](docs/adapters.md#migrate-the-session-table) adds fixed and sliding expiry to the new stores.
+Keep your account model, migrations, and signup rules. Auth handles password checks, session rotation, recovery, and provider sign-in. Use GORM with SQLite, MySQL, or PostgreSQL, or use PostgreSQL through `database/sql`.
 
 ## Quick start
 
 <a name="api-web-login-login"></a>
 
-### Login
+<a name="api-web-login-newbrowser"></a><a name="api-web-login-loginwithcookies"></a>
 
-Pass the GoForj `web.Context` directly to `authweb.Login`. The app's `authenticate` callback checks the password and returns the public username and session tokens. [Complete GoForj web example](examples/goforj-web/main.go)
+### NewBrowser · LoginWithCookies
+
+Use the same [GoForj Web routes](examples/goforj-web/main.go) with either store. Pass `authgorm.New(db)` or `authsql.Postgres(pool)` and your access signer to the router. A successful login sets two cookies and returns the username.
 
 ```go
+browser := auth.NewBrowser(store, signer).WithIdleTimeout(30 * time.Minute)
 router.POST("/login", func(c web.Context) error {
 	client := auth.GrantClient{UserAgent: c.Header("User-Agent"), IPAddress: c.RealIP()}
-	w := c.ResponseWriter()
-	return authweb.Login(c, client, authenticate,
-		func(tokens authweb.SessionTokens) { cookies.Write(w, tokens) },
-		func() { cookies.Clear(w) },
-	)
+	return authweb.LoginWithCookies(c, cookies, client, browser.Login)
 })
 ```
 
-Try an incorrect password, then sign in as Alice. This example uses a temporary SQLite database and requires Go 1.26+, a C compiler, and Git access to this repository.
+The example starts a temporary HTTPS server, signs in as Alice, refreshes the session, reads her profile, then retries the old cookies after logout. It requires Go 1.26+ and a C compiler.
 
 ```sh
 git clone https://github.com/goforj/auth.git
@@ -52,9 +49,15 @@ go -C examples/goforj-web run .
 ```text
 Incorrect password: 401
 Signed in: 200 alice
+Refreshed: 204
+Profile: 200 alice
+Signed out: 204
+Old cookies: 401
 ```
 
-For a standard-library server, the [net/http example](examples/browser-authentication/main.go) also shows a protected profile route, cookie refresh, and logout.
+[Copy the example into your own module](docs/standalone.md) or [switch stores](docs/standalone.md#choose-persistence-outside-the-router). The demo uses [in-memory SQLite and a temporary signing key](examples/goforj-web/setup.go).
+
+Return a [custom profile](#api-profile-login-authenticatebrowser) from your callback. For custom cookie handling, call [`authweb.Login`](authweb/local.go) directly. For a standard-library server, the [net/http example](examples/browser-authentication/main.go) also shows a protected profile route, cookie refresh, and logout.
 
 <a name="customization"></a>
 <a name="use-your-own-user-model"></a>
@@ -65,9 +68,92 @@ For a standard-library server, the [net/http example](examples/browser-authentic
 | --- | --- |
 | Add an organization or a profile field | Add it to your model and migration. The members app returns `organization_id` from its own profile route. [Member model](integration/testdata/custommembers/internal/members/member.go) · [Profile route](integration/testdata/custommembers/internal/members/controller.go) |
 | Use an existing account table | Supply account adapters for password login, recovery, and OAuth as needed. The members example maps `handle` to username and `address` to email. [Members adapters](integration/testdata/custommembers/internal/members/accounts.go) · [Adapter contract tests](authgorm/accounttest/README.md) |
+| Use PostgreSQL without GORM | [Choose a store](docs/adapters.md#choose-a-store) and keep the same handlers. [Standalone PostgreSQL tests](integration/rawlogin/login_test.go) |
+| Enforce membership across workflows | Override [`SessionOwner`](docs/adapters.md#use-a-project-account-directory) once for the stores you derive from that binding. |
 | Replace a generated route | Register your handler and middleware in `app/auth_routes.go`. [App-owned routes](integration/README.md#app-owned-routes-and-api-metadata) |
 | Send branded recovery emails | Implement `GrantDelivery` to send reset and verification links through your mailer. [Delivery interface](grants.go) · [Custom delivery](integration/testdata/custommembers/app/auth.go) |
+| Accept an API key alongside browser sessions | Verify the key in your App and pass the account ID to the [same handler](docs/sessionless.md). |
 | Issue a session after your own sign-in flow | Pass the verified account ID to the session store. [Runnable session example](examples/browser-session/main.go) |
+
+<a name="api-audit-localaccounts-completelogin"></a>
+
+### LocalAccounts.CompleteLogin
+
+Record each successful sign-in in the same transaction as the session. The [GORM example](examples/login-audit/main.go) wraps one account method. The [PostgreSQL example](integration/rawlogin/login_test.go) does the same with `database/sql`.
+
+The adapter embeds `LocalAccounts` and overrides only `CompleteLogin`. Your existing account lookup and lockout rules still apply. If either the audit insert or the session insert fails, both roll back.
+
+<details>
+<summary>See the override and standalone wiring</summary>
+
+```go
+// withAudit wraps the App's existing binding so each operation retains its own database handle.
+func withAudit(bind func(*gorm.DB) authgorm.LocalAccounts) func(*gorm.DB) authgorm.LocalAccounts {
+	return func(tx *gorm.DB) authgorm.LocalAccounts {
+		return auditedAccounts{bind(tx), tx}
+	}
+}
+
+// auditedAccounts extends the adapter bound to this operation.
+type auditedAccounts struct {
+	authgorm.LocalAccounts
+	tx *gorm.DB
+}
+
+// CompleteLogin records a sign-in only after the account passes the final credential check.
+func (a auditedAccounts) CompleteLogin(ctx context.Context, user auth.Credential, now time.Time) (bool, error) {
+	ok, err := a.LocalAccounts.CompleteLogin(ctx, user, now)
+	if err != nil || !ok {
+		return false, err
+	}
+	err = a.tx.WithContext(ctx).Exec(
+		"INSERT INTO login_events (user_id, signed_in_at) VALUES (?, ?)", user.ID, now,
+	).Error
+	return err == nil, err
+}
+```
+
+In a standalone Go service, wrap the stock binding when you construct the authenticator. [Run the example](examples/login-audit/main.go)
+
+```go
+bind := withAudit(authgorm.DefaultLocalAccounts)
+login := authgorm.NewLocalAuthentication(open, bind, auth.LoginPolicy{})
+```
+
+</details>
+
+<a name="api-profile-login-authenticatebrowser"></a>
+
+### AuthenticateBrowser
+
+To return a Project profile, load it after the session insert using the supplied transaction. A failed query or signature rolls back the login and its audit record. Publish the profile only after the call succeeds.
+
+<details>
+<summary>See the typed callback</summary>
+
+```go
+// profile selects the fields this App returns at login.
+type profile struct {
+	Username string `json:"username"`
+}
+
+// profileLogin returns a callback suitable for LoginHandler or LoginWithCookies.
+func profileLogin(login *authgorm.LocalAuthentication, signer authgorm.AccessCredentials) func(context.Context, auth.LoginInput) (profile, session.TokenPair, error) {
+	return func(ctx context.Context, input auth.LoginInput) (profile, session.TokenPair, error) {
+		var member profile
+		prepare := func(tx *gorm.DB, principal auth.Principal) error {
+			return tx.Table("users").Select("username").Where("id = ?", principal.AccountID).Take(&member).Error
+		}
+		_, tokens, err := login.AuthenticateBrowser(ctx, input, signer, 15*time.Minute, prepare)
+		if err != nil {
+			return profile{}, session.TokenPair{}, err
+		}
+		return member, tokens, nil
+	}
+}
+```
+
+</details>
 
 <a name="api-enroll-newenrollment"></a><a name="api-enroll-createlocal"></a>
 
@@ -86,7 +172,7 @@ if err != nil {
 
 ### Wire an existing members table
 
-In a generated App, select the adapters in `app/auth.go`. This App closes public signup and uses its own recovery mailer. Existing members can still sign in and reset their passwords. [Complete App wiring](integration/testdata/custommembers/app/auth.go)
+In a [Project using the prototype renderer](docs/generated-projects.md), select the adapters in `app/auth.go`. This App closes public signup and uses its own recovery mailer. Existing members can still sign in and reset their passwords. [Complete App wiring](integration/testdata/custommembers/app/auth.go)
 
 ```go
 bindings := members.BindAccounts(connections.Default)
@@ -94,22 +180,25 @@ bindings.AllowSignup = false
 return auth.NewServiceWithBindings(bindings, dependencies, brandedDelivery{}), nil
 ```
 
-The adapters use `int64` account IDs. Your Project owns its migrations, including the session and recovery tables required by the GORM services. Rerendering preserves your account model, App wiring, and applied migrations. [Upgrade the module or maintain a local copy](docs/generated-projects.md#upgrade-the-module)
+The adapters use `int64` account IDs. [Map public UUIDs and scope logins by organization](docs/account-identifiers.md). Your Project owns its migrations, including the session and recovery tables required by the GORM services. Rerendering preserves your account model, App wiring, and applied migrations. [Upgrade the module or maintain a local copy](docs/generated-projects.md#upgrade-the-module)
 
 ## Install in your app
 
-With `github.com/goforj/auth` in `GOPRIVATE`, install the module from your app directory.
+Run this in your Go module. The library requires Go 1.25 or later.
 
 ```sh
 go get github.com/goforj/auth
 ```
 
-Apply your migrations before serving requests. The GORM services support SQLite, MySQL, and PostgreSQL. Use a persistent signing key shared by the replicas. [SQLite schema](examples/internal/demo/accounts.sql) · [Token signing](examples/internal/demo/tokens.go) · [Existing browser sessions](authgorm/migrations/browser-sessions.md)
+Apply the [browser and lifetime migrations](docs/adapters.md#migrate-the-session-table) before using `auth.NewBrowser`. Keep the [signing key](examples/internal/demo/tokens.go) stable across replicas. Existing GORM entry points keep their original schema requirements.
+
+[Deployment defaults, troubleshooting, and key rotation](docs/operations.md)
 
 ## Runnable examples
 
-Use the [quick start](#quick-start) command with any example directory in place of `goforj-web`. Each program uses SQLite and runs offline once Go has downloaded the dependencies.
+Run `go -C examples/acting-as run .` to try a handler without a database. Substitute any directory below to run another example. The programs run offline after Go downloads their dependencies.
 
+- Test a [handler as a signed-in user](examples/acting-as/main.go) or [record sign-ins in an audit table](examples/login-audit/main.go).
 - Sign in with [GoForj Web](examples/goforj-web/main.go) or [net/http](examples/browser-authentication/main.go), then try the [browser session lifecycle](examples/browser-session/main.go).
 - [Invite a member](examples/invited-member/main.go), [verify an email](examples/email-verification/main.go), or [reset a password](examples/password-recovery/main.go).
 - [Configure provider clients](examples/provider-clients/main.go), [verify a Slack ID token](examples/slack-oidc/main.go), or [link a sign-in provider](examples/provider-sign-in/main.go).
@@ -118,14 +207,16 @@ Use the [quick start](#quick-start) command with any example directory in place 
 
 | Category | Functions |
 | ---: | :--- |
-| **GoForj web** | [Login](#api-web-login-login) |
+| **GoForj web** | [NewBrowser](#api-web-login-newbrowser) · [LoginWithCookies](#api-web-login-loginwithcookies) |
+| **Handler tests** | [ActingAs](#api-acting-as-actingas) |
+| **Account adapters** | [LocalAccounts.CompleteLogin](#api-audit-localaccounts-completelogin) · [AuthenticateBrowser](#api-profile-login-authenticatebrowser) |
 | **Enrollment** | [NewEnrollment](#api-enroll-newenrollment) · [CreateLocal](#api-enroll-createlocal) |
 | **Password login** | [NewLocalAuthentication](#api-login-newlocalauthentication) · [Authenticate](#api-login-authenticate) |
 | **net/http routes** | [Protect](#api-http-routes-protect) · [LoginHandler](#api-http-routes-loginhandler) · [RefreshHandler](#api-http-routes-refreshhandler) · [LogoutHandler](#api-http-routes-logouthandler) |
 | **Protected requests** | [ProfileFromContext](#api-protected-profilefromcontext) · [NewBrowserAuthentication](#api-browser-service-newbrowserauthentication) · [Authenticate](#api-browser-account-authenticate) · [PublicProfile](#api-browser-account-publicprofile) |
 | **Recovery** | [NewGrants](#api-request-reset-newgrants) · [RequestPasswordReset](#api-request-reset-requestpasswordreset) · [ResetPassword](#api-reset-resetpassword) |
 | **Email verification** | [RequestEmailVerification](#api-verify-email-requestemailverification) · [VerifyEmail](#api-verify-email-verifyemail) |
-| **Provider accounts** | [NewOAuth](#api-oauth-newoauth) · [Begin](#api-begin-link-begin) · [Complete](#api-complete-link-complete) · [Identities](#api-connections-identities) · [Unlink](#api-unlink-unlink) |
+| **Provider accounts** | [NewOAuth](#api-oauth-newoauth) · [Begin](#api-begin-link-begin) · [CompleteBrowser](#api-provider-browser-completebrowser) · [WriteOAuthBinding](#api-write-binding-writeoauthbinding) · [TakeOAuthBinding](#api-take-binding-takeoauthbinding) · [Complete](#api-complete-link-complete) · [Identities](#api-connections-identities) · [Unlink](#api-unlink-unlink) |
 | **Access credentials** | [NewAccessTokens](#api-signer-newaccesstokens) · [Sign](#api-access-sign) · [Store.Authenticate](#api-access-store-authenticate) |
 | **Session storage** | [gormsession.New](#api-create-session-gormsession-new) · [Create](#api-create-session-create) · [Rotate](#api-rotate-rotate) · [Revoke](#api-rotate-revoke) |
 | **Built-in OAuth clients** | [NewGitHub](#api-github-newgithub) · [NewGoogle](#api-google-newgoogle) · [NewMicrosoft](#api-microsoft-newmicrosoft) · [NewApple](#api-apple-newapple) · [NewGitLab](#api-gitlab-newgitlab) · [NewDiscord](#api-discord-newdiscord) · [NewLinkedIn](#api-linkedin-newlinkedin) · [NewFacebook](#api-facebook-newfacebook) |
@@ -137,7 +228,7 @@ Use the [quick start](#quick-start) command with any example directory in place 
 
 ### NewLocalAuthentication · Authenticate
 
-With the stock account binding, users can sign in by email or username. A successful call returns the account ID and the committed session's refresh credential.
+For existing GORM applications, users can sign in by email or username. A successful call returns the account ID and the committed session's refresh credential.
 
 ```go
 login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{})
@@ -150,13 +241,34 @@ fmt.Println("Signed in as", signedIn.Username)
 // Signed in as alice
 ```
 
-## Browser requests
+## Test a protected handler
+
+<a name="api-acting-as-actingas"></a>
+
+### ActingAs
+
+Use a fresh request to test a handler that reads `auth.FromContext`. The original request stays anonymous. This helper skips middleware and supplies no cookies or profile. [Handler and test requests](examples/acting-as/main.go)
+
+```go
+req := httptest.NewRequest(http.MethodGet, "/me", nil)
+guest := httptest.NewRecorder()
+profile(guest, req)
+fmt.Println(guest.Code)
+// 401
+
+member := httptest.NewRecorder()
+profile(member, authtest.ActingAs(req, 42))
+fmt.Println(member.Code, member.Body.String())
+// 200 Account 42
+```
+
+## Browser requests with GORM
 
 <a name="api-http-routes-protect"></a><a name="api-http-routes-loginhandler"></a><a name="api-http-routes-refreshhandler"></a><a name="api-http-routes-logouthandler"></a>
 
 ### Protect · LoginHandler · RefreshHandler · LogoutHandler
 
-Mount the four routes on a standard `http.ServeMux`. Your `authenticate` callback chooses the public login response. `directClient` reads the request's peer address. [Runnable example](examples/browser-authentication/main.go)
+Mount these routes on an `http.ServeMux`. Login returns the public profile you choose. Refresh rotates the cookie pair. Protect logout so it revokes the verified session before clearing cookies. [Runnable example](examples/browser-authentication/main.go)
 
 ```go
 protect := authweb.Protect(cookies, browser.Authenticate, directClient)
@@ -166,9 +278,13 @@ mux.Handle("POST /refresh", authweb.RefreshHandler(cookies, browser.Refresh, dir
 mux.Handle("POST /logout", protect(authweb.LogoutHandler(cookies, sessions.Revoke)))
 ```
 
+`authweb.Cookies{}` uses Secure, HttpOnly, SameSite=Lax cookies. Use HTTPS or set `AllowHTTP: true` for local HTTP development. Behind a reverse proxy, replace `directClient` with a resolver that trusts only your proxies.
+
 <a name="api-protected-profilefromcontext"></a>
 
 ### ProfileFromContext
+
+`Protect` puts your typed public profile on the request. For a handler that only needs the account and session IDs, use `auth.FromContext(r.Context())`.
 
 ```go
 func showProfile(w http.ResponseWriter, r *http.Request) {
@@ -291,11 +407,56 @@ if err != nil {
 }
 ```
 
+<a name="api-provider-browser-completebrowser"></a>
+
+### CompleteBrowser
+
+Use the same signer and access lifetime as password login. Signing runs before commit. On failure, begin a fresh flow. The optional last argument can load a [Project profile](#authenticatebrowser) inside the transaction.
+
+```go
+result, issued, err := flows.CompleteBrowser(ctx, provider, callback, signer, accessTTL, nil)
+if err != nil {
+	return err
+}
+```
+
+Write `issued` with `cookies.Write(w, issued)` only for sign-in. When `result.Linked` is true, keep the current cookies. [Run the standalone example](docs/standalone.md#run-provider-sign-in)
+
+<details>
+<summary>Handle the redirect and callback</summary>
+
+<a name="api-write-binding-writeoauthbinding"></a>
+
+### WriteOAuthBinding
+
+Before redirecting to the provider, save the private binding for this tab.
+
+```go
+cookies.WriteOAuthBinding(outbound, start.State, start.BrowserBinding, start.ExpiresAt)
+```
+
+<a name="api-take-binding-takeoauthbinding"></a>
+
+### TakeOAuthBinding
+
+On the GET callback, read and expire that binding. Pass it to the service for verification. [Cross-site form callbacks](authweb/oauth_form_post.go)
+
+```go
+query := callback.URL.Query()
+binding, err := cookies.TakeOAuthBinding(response, callback, query.Get("state"))
+if err != nil {
+	return authgorm.OAuthCompleteInput{}, err
+}
+return authgorm.OAuthCompleteInput{State: query.Get("state"), Code: query.Get("code"), BrowserBinding: binding}, nil
+```
+
+</details>
+
 <a name="api-complete-link-complete"></a>
 
 ### Complete
 
-Read the provider's state and code and the browser's binding cookie into `callback`. For linking, verify the session again before completing the request. [Callback example](examples/provider-sign-in/provider.go)
+Use `Complete` for a link-only callback or when your App owns credential issuance after commit. For linking, verify the original session again before completing the request. [Callback example](examples/provider-sign-in/provider.go)
 
 ```go
 callback.Principal, err = current()
