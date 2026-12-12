@@ -112,3 +112,45 @@ func TestCookieNameValidation(t *testing.T) {
 		})
 	}
 }
+
+// TestOAuthBindingCookies checks concurrent flows and matching scope on deletion.
+func TestOAuthBindingCookies(t *testing.T) {
+	cookies := authweb.Cookies{Path: "/auth"}
+	w := httptest.NewRecorder()
+	for _, state := range []string{"first", "second"} {
+		cookies.WriteOAuthBinding(w, state, "proof-"+state, time.Now().Add(time.Minute))
+	}
+	issued := w.Result().Cookies()
+	if len(issued) != 2 || issued[0].Name == issued[1].Name {
+		t.Fatal("flows share binding")
+	}
+	r := httptest.NewRequest("GET", "https://app.example/auth/callback", nil)
+	for _, cookie := range issued {
+		if !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/auth" || cookie.SameSite != http.SameSiteLaxMode {
+			t.Fatal("unexpected binding policy")
+		}
+		r.AddCookie(cookie)
+	}
+	out := httptest.NewRecorder()
+	proof, err := cookies.TakeOAuthBinding(out, r, "second")
+	if err != nil || proof != "proof-second" {
+		t.Fatal("wrong flow")
+	}
+	expired := out.Result().Cookies()
+	if len(expired) != 1 || expired[0].Name != issued[1].Name || expired[0].Path != issued[1].Path || expired[0].MaxAge != -1 {
+		t.Fatal("wrong deletion scope")
+	}
+	r.AddCookie(issued[0])
+	r.AddCookie(&http.Cookie{Name: issued[1].Name, Value: ""})
+	for _, state := range []string{"", "missing", "first", "second"} {
+		out := httptest.NewRecorder()
+		if value, err := cookies.TakeOAuthBinding(out, r, state); err != http.ErrNoCookie || value != "" || out.Header().Get("Set-Cookie") != "" {
+			t.Fatal("unexpected binding accepted")
+		}
+	}
+	empty := httptest.NewRequest("GET", "/", nil)
+	empty.AddCookie(&http.Cookie{Name: issued[1].Name})
+	if _, err := cookies.TakeOAuthBinding(httptest.NewRecorder(), empty, "second"); err != http.ErrNoCookie {
+		t.Fatal("empty proof accepted")
+	}
+}

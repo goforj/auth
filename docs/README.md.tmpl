@@ -20,6 +20,8 @@
 
 Start with the stock `users` table or use account adapters to sign people in against your existing schema. Your app owns its models, migrations, signup flow, and authorization rules. Password checks, account recovery, and browser sessions can then be upgraded together with `go get`.
 
+Using PostgreSQL through `database/sql`? [Choose a store](docs/adapters.md#choose-a-store) for password login, registration, recovery and optional OAuth. The [session migration](docs/adapters.md#migrate-the-session-table) adds fixed and sliding expiry to the new stores.
+
 ## Quick start
 
 ### Login

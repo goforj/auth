@@ -46,10 +46,15 @@ type NewAccount struct {
 // PrepareLocal validates and hashes before a storage transaction starts.
 // Bcrypt's default cost and display-name fallback preserve existing account behavior.
 func (policy PasswordPolicy) PrepareLocal(input LocalCredentials) (NewAccount, error) {
+	return policy.prepare(input, Bcrypt{})
+}
+
+// prepare applies the same field rules for every password codec.
+func (policy PasswordPolicy) prepare(input LocalCredentials, passwords Passwords) (NewAccount, error) {
 	if err := policy.Validate(input.Password); err != nil {
 		return NewAccount{}, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	hash, err := passwords.Hash(input.Password)
 	if err != nil {
 		return NewAccount{}, err
 	}
@@ -58,7 +63,7 @@ func (policy PasswordPolicy) PrepareLocal(input LocalCredentials) (NewAccount, e
 		displayName = strings.TrimSpace(input.Username)
 	}
 	return NewAccount{
-		Username: input.Username, Email: input.Email, PasswordHash: string(hash),
+		Username: input.Username, Email: input.Email, PasswordHash: hash,
 		DisplayName: displayName, Active: input.Active,
 	}, nil
 }

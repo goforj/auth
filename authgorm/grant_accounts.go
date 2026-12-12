@@ -4,29 +4,18 @@ import (
 	"context"
 	"time"
 
+	"github.com/goforj/auth"
 	"gorm.io/gorm"
 )
 
 // GrantAccount is the authoritative recovery state read inside an account transaction.
-type GrantAccount struct {
-	ID              int64
-	Email           string
-	PasswordHash    string `json:"-"`
-	Active          bool
-	EmailVerifiedAt *time.Time
-}
+type GrantAccount = auth.GrantAccount
 
 // GrantAccounts binds recovery operations to a Project's account schema.
 // Lock must serialize with login's guarded account update before any grant or session writes.
 // ByLogin and Lock return auth.ErrAccountNotFound or gorm.ErrRecordNotFound for missing accounts.
 // All methods must use the transaction supplied to the binding and preserve unrelated domain fields.
-type GrantAccounts interface {
-	ByLogin(context.Context, string) (GrantAccount, error)
-	Lock(context.Context, int64) (GrantAccount, error)
-	SetPassword(context.Context, int64, string, time.Time) error
-	SetEmail(context.Context, int64, string, time.Time) error
-	VerifyEmail(context.Context, int64, string, time.Time) error
-}
+type GrantAccounts = auth.GrantAccounts
 
 // DefaultGrantAccounts binds targeted recovery writes to the existing users columns.
 func DefaultGrantAccounts(tx *gorm.DB) GrantAccounts { return stockGrantAccounts{tx} }

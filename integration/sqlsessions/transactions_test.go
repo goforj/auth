@@ -42,7 +42,7 @@ func TestSQLAccountTransactions(t *testing.T) {
 	}
 	for _, backend := range []struct{ name, dsn string }{{"postgres", pg}, {"mysql", my}} {
 		t.Run(backend.name, func(t *testing.T) {
-			db, other := transactionDB(t, backend.name, backend.dsn)
+			db, other := transactionDB(t, backend.name, backend.dsn, false)
 			t.Run("login then reset", func(t *testing.T) { sqlLoginReset(t, db, other, false) })
 			t.Run("reset then login", func(t *testing.T) { sqlLoginReset(t, db, other, true) })
 			t.Run("login session failure rollback", func(t *testing.T) { sqlLoginRollback(t, backend.name, db) })
@@ -56,7 +56,7 @@ func TestSQLAccountTransactions(t *testing.T) {
 }
 
 // transactionDB creates only a uniquely named namespace and never drops or clears the DSN's existing tables.
-func transactionDB(t *testing.T, dialect, dsn string) (*gorm.DB, *gorm.DB) {
+func transactionDB(t *testing.T, dialect, dsn string, lifetime bool) (*gorm.DB, *gorm.DB) {
 	t.Helper()
 	var random [8]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -124,10 +124,16 @@ func transactionDB(t *testing.T, dialect, dsn string) (*gorm.DB, *gorm.DB) {
 		}
 		applyTransactionSQL(t, db, string(input))
 	}
-	for _, migration := range []string{"000001_grant_bindings", "000002_oauth_bindings", "000003_session_precision", "000004_browser_sessions"} {
-		if migration == "000003_session_precision" && dialect != "mysql" {
-			continue
-		}
+	// Exercise the lifetime migration directly on stock MySQL as well as the legacy precision path.
+	migrations := []string{"000001_grant_bindings", "000002_oauth_bindings"}
+	if dialect == "mysql" && !lifetime {
+		migrations = append(migrations, "000003_session_precision")
+	}
+	migrations = append(migrations, "000004_browser_sessions")
+	if lifetime {
+		migrations = append(migrations, "000005_session_lifetime")
+	}
+	for _, migration := range migrations {
 		input, err := os.ReadFile("../../authgorm/migrations/" + migration + "." + dialect + ".sql")
 		if err != nil {
 			t.Fatal(err)
