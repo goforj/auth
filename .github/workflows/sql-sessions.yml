@@ -46,6 +46,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
-          cache-dependency-path: integration/sqlsessions/go.sum
+          cache-dependency-path: |
+            go.sum
+            integration/sqlsessions/go.sum
+            integration/rawlogin/go.sum
       - run: go vet ./...
       - run: go test -race -count=1 -v ./...
+      - name: Check password-only and provider imports
+        run: ../rawlogin/check-core.sh
+      - name: Exercise standalone PostgreSQL workflows
+        working-directory: integration/rawlogin
+        run: |
+          go vet ./...
+          go test -race -count=1 -v ./...

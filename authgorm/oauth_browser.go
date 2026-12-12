@@ -4,8 +4,10 @@ import (
 	"context"
 	"time"
 
+	"github.com/goforj/auth"
+	"github.com/goforj/auth/oauth"
+	"github.com/goforj/auth/oauthflow"
 	"github.com/goforj/auth/session"
-	"github.com/goforj/auth/session/gormsession"
 	"gorm.io/gorm"
 )
 
@@ -18,11 +20,21 @@ func (flows *OAuth) WithBrowserSessions(idle time.Duration) *OAuth {
 	return &copy
 }
 
-// createOAuthSession commits optional browser metadata in the same account/identity transaction.
-func (flows *OAuth) createOAuthSession(ctx context.Context, tx *gorm.DB, accountID int64, client gormsession.Client) (gormsession.Record, session.RefreshToken, error) {
-	open := func() (*gorm.DB, error) { return tx, nil }
-	if flows.browserSessions {
-		return gormsession.NewBrowser(open, flows.options.SessionIdleTTL).Create(ctx, accountID, flows.options.SessionTTL, client)
+// CompleteBrowser signs a provider login before committing account, identity and session writes.
+// An optional prepare callback can read the provisional profile through tx, as in AuthenticateBrowser.
+// A nonpositive access TTL selects 15 minutes. A link skips preparation and signing and returns
+// an empty pair. Keep the current cookies when result.Linked is true.
+// A claimed state remains consumed on failure. Start a fresh flow to retry.
+func (flows *OAuth) CompleteBrowser(ctx context.Context, provider oauth.Provider, input OAuthCompleteInput, signer AccessCredentials, accessTTL time.Duration, prepare func(*gorm.DB, auth.Principal) error) (OAuthResult, session.TokenPair, error) {
+	var pair session.TokenPair
+	sign := prepareBrowserLogin(signer, accessTTL, prepare, &pair)
+	r, err := flows.flow().CompletePrepared(ctx, provider, oauthflow.CompleteInput(input), func(tx oauthflow.Tx, login auth.LoginResult) error { return sign(tx.(*oauthTx).db, login) })
+	result := legacyResult(r)
+	if err != nil {
+		return OAuthResult{}, session.TokenPair{}, err
 	}
-	return gormsession.New(open, flows.options.SessionIdleTTL).Create(ctx, accountID, flows.options.SessionTTL, client)
+	if !result.Linked {
+		pair.RefreshToken = result.Login.Refresh.Encode()
+	}
+	return result, pair, nil
 }

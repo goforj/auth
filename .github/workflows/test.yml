@@ -23,6 +23,7 @@ jobs:
           govulncheck ./...
           (cd examples/goforj-web && govulncheck ./...)
           (cd integration/sqlsessions && govulncheck -test ./...)
+          (cd integration/rawlogin && govulncheck -test ./...)
   browser-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 30

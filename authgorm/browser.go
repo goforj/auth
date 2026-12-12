@@ -21,8 +21,7 @@ const browserActivityInterval = 5 * time.Minute
 // AccessCredentials signs and verifies access credentials without owning App configuration or HTTP cookies.
 // A configured *session.AccessTokens implements this interface directly.
 type AccessCredentials interface {
-	Verify(string) (session.Access, error)
-	Sign(session.Access) (string, error)
+	auth.AccessCredentials
 }
 
 // BrowserPolicy supplies the App's evaluated access, renewal, and idle durations.
@@ -84,9 +83,6 @@ func (result BrowserResult[Profile]) PublicProfile() Profile {
 // NewBrowserAuthentication binds the authoritative session connection, Project account view, and access signer.
 // Projects must apply the optional browser-session migration before enabling protected recovery or refresh.
 func NewBrowserAuthentication[Profile any](open func() (*gorm.DB, error), accounts BrowserAccounts[Profile], tokens AccessCredentials, policy BrowserPolicy) *BrowserAuthentication[Profile] {
-	if policy.AccessTTL <= 0 {
-		policy.AccessTTL = 15 * time.Minute
-	}
 	if policy.SessionTTL <= 0 {
 		policy.SessionTTL = 24 * time.Hour
 	}
@@ -239,12 +235,20 @@ func (browser *BrowserAuthentication[Profile]) refresh(ctx context.Context, enco
 
 // sign prepares access before a state transition and never returns the presented refresh value.
 func (browser *BrowserAuthentication[Profile]) sign(account BrowserAccount[Profile], row gormsession.Record) (session.TokenPair, error) {
-	expires := time.Now().UTC().Add(browser.policy.AccessTTL)
-	access, err := browser.tokens.Sign(session.Access{AccountID: account.ID, SessionID: row.ID, Username: account.Username, ExpiresAt: expires})
+	return signAccess(browser.tokens, browser.policy.AccessTTL, account.ID, account.Username, row.ID, row.ExpiresAt)
+}
+
+// signAccess keeps initial and renewed access credentials on the same lifetime and claims policy.
+func signAccess(signer AccessCredentials, ttl time.Duration, id int64, username, sessionID string, refreshExpiry time.Time) (session.TokenPair, error) {
+	if ttl <= 0 {
+		ttl = 15 * time.Minute
+	}
+	expires := time.Now().UTC().Add(ttl)
+	access, err := signer.Sign(session.Access{AccountID: id, SessionID: sessionID, Username: username, ExpiresAt: expires})
 	if err != nil {
 		return session.TokenPair{}, err
 	}
-	return session.TokenPair{AccessToken: access, AccessExpiresAt: expires, RefreshExpiresAt: row.ExpiresAt}, nil
+	return session.TokenPair{AccessToken: access, AccessExpiresAt: expires, RefreshExpiresAt: refreshExpiry}, nil
 }
 
 // result centralizes the account and session ownership of a successful browser operation.

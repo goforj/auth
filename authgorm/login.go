@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/session/gormsession"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -23,29 +22,10 @@ type LocalAuthentication struct {
 	bind            func(*gorm.DB) LocalAccounts
 	policy          auth.LoginPolicy
 	browserSessions bool
-	browserIdle     time.Duration
 }
 
 // NewLocalAuthentication binds required storage dependencies without opening or migrating the database.
 func NewLocalAuthentication(open func() (*gorm.DB, error), bind func(*gorm.DB) LocalAccounts, policy auth.LoginPolicy) *LocalAuthentication {
-	if policy.LockoutAttempts <= 0 {
-		policy.LockoutAttempts = 5
-	}
-	if policy.LockoutDuration <= 0 {
-		policy.LockoutDuration = 15 * time.Minute
-	}
-	if policy.RateLimitAttempts <= 0 {
-		policy.RateLimitAttempts = 10
-	}
-	if policy.RateLimitDuration <= 0 {
-		policy.RateLimitDuration = 15 * time.Minute
-	}
-	if policy.SessionTTL <= 0 {
-		policy.SessionTTL = 24 * time.Hour
-	}
-	if policy.RememberTTL <= 0 {
-		policy.RememberTTL = 30 * 24 * time.Hour
-	}
 	return &LocalAuthentication{open: open, bind: bind, policy: policy}
 }
 
@@ -69,6 +49,11 @@ func (loginAttempt) TableName() string { return "auth_login_attempts" }
 // Authenticate spends bcrypt work outside the transaction and then confirms the observed credential inside it.
 // Expected denials commit their failure counters; infrastructure errors roll back all participating writes.
 func (login *LocalAuthentication) Authenticate(ctx context.Context, input auth.LoginInput) (auth.LoginResult, error) {
+	return login.authenticate(ctx, input, nil)
+}
+
+// authenticate preserves the typed GORM profile callback while the core owns the login flow.
+func (login *LocalAuthentication) authenticate(ctx context.Context, input auth.LoginInput, prepare func(*gorm.DB, auth.LoginResult) error) (auth.LoginResult, error) {
 	if err := ctx.Err(); err != nil {
 		return auth.LoginResult{}, err
 	}
@@ -76,115 +61,12 @@ func (login *LocalAuthentication) Authenticate(ctx context.Context, input auth.L
 	if err != nil {
 		return auth.LoginResult{}, err
 	}
-	identifier := strings.ToLower(strings.TrimSpace(input.Login))
-	ip := normalizeLoginIP(input.IPAddress)
-	now := time.Now().UTC()
-	attempt, err := readLoginAttempt(ctx, db, identifier, ip)
-	if err != nil {
-		return auth.LoginResult{}, err
+	store := &Store{db: db, bind: login.bind, browser: login.browserSessions}
+	service := auth.New(store).WithPolicy(login.policy)
+	if prepare == nil {
+		return service.Authenticate(ctx, input)
 	}
-	if attempt.BlockedUntil != nil && attempt.BlockedUntil.After(now) {
-		return auth.LoginResult{}, auth.ErrRateLimited
-	}
-	observed, err := login.bind(db).ByLogin(ctx, identifier)
-	if err != nil && !errors.Is(err, auth.ErrAccountNotFound) {
-		return auth.LoginResult{}, err
-	}
-	passwordMatches := false
-	if errors.Is(err, auth.ErrAccountNotFound) {
-		_ = bcrypt.CompareHashAndPassword([]byte(invalidPasswordHash), []byte(input.Password))
-	} else {
-		if observed.LockedUntil != nil && observed.LockedUntil.After(now) {
-			return auth.LoginResult{}, auth.ErrAccountLocked
-		}
-		if !observed.Active {
-			return auth.LoginResult{}, auth.ErrInvalidCredentials
-		}
-		matches := bcrypt.CompareHashAndPassword([]byte(observed.PasswordHash), []byte(input.Password)) == nil
-		// Older provider-only accounts store the shared dummy hash used for missing local accounts.
-		passwordMatches = matches && hasLocalPassword(observed.PasswordHash)
-	}
-	var result auth.LoginResult
-	var denial error
-	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := time.Now().UTC()
-		attempt, err := lockLoginAttempt(ctx, tx, identifier, ip, now)
-		if err != nil {
-			return err
-		}
-		if attempt.BlockedUntil != nil && attempt.BlockedUntil.After(now) {
-			denial = auth.ErrRateLimited
-			return nil
-		}
-		accounts := login.bind(tx)
-		current, err := accounts.ByLogin(ctx, identifier)
-		if err != nil && !errors.Is(err, auth.ErrAccountNotFound) {
-			return err
-		}
-		found := err == nil
-		if found && current.LockedUntil != nil && current.LockedUntil.After(now) {
-			denial = auth.ErrAccountLocked
-			return nil
-		}
-		if found && !current.Active {
-			denial = auth.ErrInvalidCredentials
-			return nil
-		}
-		if !found || !passwordMatches || current.ID != observed.ID || current.PasswordHash != observed.PasswordHash {
-			denial = auth.ErrInvalidCredentials
-			if identifier == "" {
-				return nil
-			}
-			limited, err := login.recordAttempt(ctx, tx, &attempt, now)
-			if err != nil {
-				return err
-			}
-			if found {
-				locked, err := accounts.RecordFailure(ctx, current.ID, login.policy, now)
-				if err != nil {
-					return err
-				}
-				if locked {
-					denial = auth.ErrAccountLocked
-					return nil
-				}
-			}
-			if limited {
-				denial = auth.ErrRateLimited
-			}
-			return nil
-		}
-		matched, err := accounts.CompleteLogin(ctx, observed, now)
-		if err != nil {
-			return err
-		}
-		if !matched {
-			denial = auth.ErrInvalidCredentials
-			return nil
-		}
-		ttl := login.policy.SessionTTL
-		if input.Remember {
-			ttl = login.policy.RememberTTL
-		}
-		row, refresh, err := login.createSession(ctx, tx, current.ID, ttl, gormsession.Client{UserAgent: strings.TrimSpace(input.UserAgent), IPAddress: ip})
-		if err != nil {
-			return err
-		}
-		if identifier != "" {
-			if err := tx.WithContext(ctx).Where("scope = ? AND identifier = ? AND ip_address = ?", "login", identifier, ip).Delete(&loginAttempt{}).Error; err != nil {
-				return err
-			}
-		}
-		result = auth.LoginResult{AccountID: current.ID, Username: current.Username, Refresh: refresh, ExpiresAt: row.ExpiresAt}
-		return nil
-	})
-	if err != nil {
-		return auth.LoginResult{}, err
-	}
-	if denial != nil {
-		return auth.LoginResult{}, denial
-	}
-	return result, nil
+	return service.AuthenticatePrepared(ctx, input, func(tx auth.LoginTx, result auth.LoginResult) error { return prepare(tx.(*loginTx).db, result) })
 }
 
 // readLoginAttempt preserves the empty-login exception and distinguishes missing trackers from failed reads.
@@ -212,25 +94,6 @@ func lockLoginAttempt(ctx context.Context, tx *gorm.DB, identifier, ip string, n
 	}
 	err = tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND identifier = ? AND ip_address = ?", "login", identifier, ip).Take(&attempt).Error
 	return attempt, err
-}
-
-// recordAttempt retains the legacy reset-on-expired-block rule rather than imposing a sliding window.
-func (login *LocalAuthentication) recordAttempt(ctx context.Context, tx *gorm.DB, attempt *loginAttempt, now time.Time) (bool, error) {
-	if attempt.BlockedUntil != nil && !attempt.BlockedUntil.After(now) {
-		attempt.FailedAttempts = 0
-		attempt.BlockedUntil = nil
-		attempt.FirstFailedAt = now
-	}
-	attempt.FailedAttempts++
-	attempt.LastFailedAt = now
-	if attempt.FailedAttempts >= login.policy.RateLimitAttempts {
-		until := now.Add(login.policy.RateLimitDuration)
-		attempt.BlockedUntil = &until
-	}
-	if err := tx.WithContext(ctx).Save(attempt).Error; err != nil {
-		return false, err
-	}
-	return attempt.BlockedUntil != nil && attempt.BlockedUntil.After(now), nil
 }
 
 // hasLocalPassword distinguishes real bcrypt credentials from initial provider-only placeholders.

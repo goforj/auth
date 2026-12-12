@@ -14,14 +14,7 @@ import (
 // LocalAccounts maps local authentication onto the Project's account schema.
 // A binding must use its supplied handle for every operation, including the active transaction.
 type LocalAccounts interface {
-	// ByLogin maps a missing account to auth.ErrAccountNotFound and preserves infrastructure errors.
-	ByLogin(context.Context, string) (auth.Credential, error)
-	// RecordFailure atomically increments an eligible account's current counter and reports lockout.
-	// It must preserve counters when a competing transaction has already locked or disabled the account.
-	RecordFailure(context.Context, int64, auth.LoginPolicy, time.Time) (bool, error)
-	// CompleteLogin acquires the account write lock, guards the observed hash and current eligibility,
-	// then clears lockout and updates login timestamps without touching Project-owned fields.
-	CompleteLogin(context.Context, auth.Credential, time.Time) (bool, error)
+	auth.LoginAccounts
 }
 
 // DefaultLocalAccounts binds targeted auth reads and writes to the stock users schema.
