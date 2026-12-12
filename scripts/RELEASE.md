@@ -8,7 +8,7 @@ The driver manifests pin the first split commit, `95e9d66b67d7`. Preserve that c
 
 ## Prepare a release
 
-1. Choose one semantic version for the core and drivers. Update the sibling requirements in the four driver manifests to that version. Keep relative replacements for checkout tests. Go ignores those replacements in downstream modules.
+1. Choose one semantic version for the core and drivers. Pin sibling requirements to reachable revisions that supply the APIs each driver needs. Use published versions when available. A tag planned for this release cannot satisfy a pre-release consumer check. Keep relative replacements for checkout tests. Go ignores those replacements in downstream modules.
 2. Run `make check-modules check-generated vet test test-integration` and `./integration/rawlogin/verify.sh`. Review the changes to each module manifest.
 3. For an authorized release, use the same release commit for each tag below. Tag the core first, followed by the session and SQL drivers, then their dependents.
 
