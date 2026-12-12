@@ -233,3 +233,37 @@ func TestBrowserAccountOutcomes(t *testing.T) {
 		})
 	}
 }
+
+// TestBrowserSigningKeyRotation distinguishes losing access verification from revoking the stored session.
+func TestBrowserSigningKeyRotation(t *testing.T) {
+	db, old, _, row, refresh, access := browserAuthenticationFixture(t)
+	if _, err := session.NewAccessTokens(nil); err == nil {
+		t.Fatal("empty signing key accepted")
+	}
+	next, err := session.NewAccessTokens([]byte("next-key-for-browser-rotation-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() (*gorm.DB, error) { return db, nil }
+	browser := authgorm.NewBrowserAuthentication(open, authgorm.DefaultBrowserAccounts(db), next, authgorm.BrowserPolicy{})
+	client := session.Client{UserAgent: "browser", IPAddress: "127.0.0.1"}
+	if _, err := browser.Authenticate(t.Context(), access, "", client); !errors.Is(err, auth.ErrBrowserUnauthorized) {
+		t.Fatalf("old access accepted without refresh: %v", err)
+	}
+	recovered, err := browser.Authenticate(t.Context(), access, refresh.Encode(), client)
+	if err != nil || !recovered.UsedRefresh || recovered.Tokens == nil || recovered.Principal.SessionID != row.ID {
+		t.Fatalf("rotation did not preserve stored session: %v", err)
+	}
+	if _, err := old.Verify(recovered.Tokens.AccessToken); !errors.Is(err, session.ErrInvalidAccess) {
+		t.Fatalf("old key verified new access: %v", err)
+	}
+	if _, err := next.Verify(recovered.Tokens.AccessToken); err != nil {
+		t.Fatal(err)
+	}
+	outage := errors.New("test database unavailable")
+	offline := authgorm.NewBrowserAuthentication(func() (*gorm.DB, error) { return nil, outage }, authgorm.DefaultBrowserAccounts(db), next, authgorm.BrowserPolicy{})
+	result, err := offline.Authenticate(t.Context(), recovered.Tokens.AccessToken, refresh.Encode(), client)
+	if !errors.Is(err, outage) || result.UsedRefresh || result.Tokens != nil || result.Principal.AccountID != 0 {
+		t.Fatalf("database outage leaked a result or fell back to refresh: %v", err)
+	}
+}

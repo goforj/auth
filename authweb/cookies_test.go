@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -110,6 +111,26 @@ func TestCookieNameValidation(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// TestCookieJarScope checks actual browser selection of secure, host-only, path-scoped credentials.
+func TestCookieJarScope(t *testing.T) {
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := authweb.Cookies{Path: "/staff"}
+	expiry := time.Now().Add(time.Hour)
+	rec := httptest.NewRecorder()
+	policy.Write(rec, authweb.SessionTokens{AccessToken: "access", RefreshToken: "refresh", AccessExpiresAt: expiry, RefreshExpiresAt: expiry})
+	login := httptest.NewRequest(http.MethodPost, "https://app.example.test/staff/login", nil)
+	jar.SetCookies(login.URL, rec.Result().Cookies())
+	for path, want := range map[string]int{"https://app.example.test/staff/me": 2, "https://app.example.test/api/me": 0, "http://app.example.test/staff/me": 0, "https://other.example.test/staff/me": 0} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if got := len(jar.Cookies(req.URL)); got != want {
+			t.Fatalf("%s sent %d cookies, want %d", path, got, want)
+		}
 	}
 }
 

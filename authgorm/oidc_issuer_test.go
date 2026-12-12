@@ -3,6 +3,9 @@ package authgorm_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 
@@ -89,5 +92,75 @@ func TestOIDCPendingStateRejectsIssuerReconfiguration(t *testing.T) {
 	}
 	if first.TokenCalls.Load() != 0 || second.TokenCalls.Load() != 0 || oauthCount(t, db, "users") != 0 || oauthCount(t, db, "auth_identities") != 0 {
 		t.Fatal("reconfigured issuer received pending code or changed account storage")
+	}
+}
+
+// TestMixedProviderAccount verifies two independent login methods on one passwordless account.
+func TestMixedProviderAccount(t *testing.T) {
+	db, flows, _ := newOAuthFixture(t)
+	owner := seedOAuthLocal(t, db, 1, "owner@example.test", false)
+	other := seedOAuthLocal(t, db, 2, "other@example.test", true)
+	endpoints := http.NewServeMux()
+	endpoints.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"offline","token_type":"Bearer"}`)
+	})
+	endpoints.HandleFunc("GET /profile", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer offline" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fmt.Fprint(w, `{"id":42,"login":"member","email":"owner@example.test"}`)
+	})
+	server := httptest.NewServer(endpoints)
+	defer server.Close()
+	github := oauth.NewGitHub(oauth.GitHubConfig{
+		ClientConfig: oauth.ClientConfig{ClientID: "fixture", AuthURL: server.URL + "/authorize", TokenURL: server.URL + "/token", HTTPClient: server.Client()},
+		ClientSecret: "test", UserInfoURL: server.URL + "/profile", EmailsURL: server.URL + "/emails",
+	})
+	issuer := oidctest.New(t)
+	corporate := storageOIDCClient(t, issuer)
+	ctx := t.Context()
+	for _, provider := range []*oauth.Client{github, corporate} {
+		begin := func(link *auth.Principal) authgorm.OAuthCompleteInput {
+			start := startOAuth(t, flows, provider, link)
+			if provider == corporate {
+				issuerNonce(t, issuer, start)
+			}
+			input := completeOAuthInput(start)
+			if link != nil {
+				input.Principal = *link
+			}
+			return input
+		}
+		input := begin(&owner)
+		link, err := flows.Complete(ctx, provider, input)
+		if err != nil || !link.Linked || link.AccountID != owner.AccountID {
+			t.Fatalf("%s link: %v", provider.Name(), err)
+		}
+		if _, err := flows.Complete(ctx, provider, input); !errors.Is(err, authgorm.ErrOAuthState) {
+			t.Fatalf("%s replay: %v", provider.Name(), err)
+		}
+		if _, err := flows.Complete(ctx, provider, begin(&other)); !errors.Is(err, authgorm.ErrOAuthAlreadyLinked) {
+			t.Fatalf("%s transfer: %v", provider.Name(), err)
+		}
+		result, err := flows.Complete(ctx, provider, begin(nil))
+		if err != nil || result.Login.AccountID != owner.AccountID || result.Created {
+			t.Fatalf("%s sign-in: %v", provider.Name(), err)
+		}
+	}
+	links, err := flows.Identities(ctx, owner)
+	if err != nil || len(links) != 2 {
+		t.Fatalf("identity count %d: %v", len(links), err)
+	}
+	if err := flows.Unlink(ctx, owner, "github", "42"); err != nil {
+		t.Fatal(err)
+	}
+	links, err = flows.Identities(ctx, owner)
+	if err != nil || len(links) != 1 || links[0].Provider != corporate.Name() {
+		t.Fatalf("remaining identity: %v", err)
+	}
+	if err := flows.Unlink(ctx, owner, corporate.Name(), links[0].ProviderSubject); !errors.Is(err, authgorm.ErrOAuthLastAuthMethod) {
+		t.Fatalf("last sign-in method: %v", err)
 	}
 }

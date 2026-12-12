@@ -76,14 +76,20 @@ Register `<APP_URL>/api/v1/auth/oauth/corporate/callback` with the issuer, and d
 
 ## Upgrade the module
 
-Select the desired revision with `go get github.com/goforj/auth@<revision>` in the Project. Review its migration inputs, build, and test the Project. The renderer accepts a newer compatible pin within the private v0.0.x series. Its next render preserves your pin, account model, App providers, route edits, and seeded migration history. [Module-only upgrade check](../integration/module-pin.sh) · [Pin preservation check](../integration/owner-pin.sh)
+For a revision with separate drivers, [select the core and both GORM modules together](adapters.md#upgrade-from-the-single-module). Review its migration inputs, build, and test the Project. The renderer accepts a newer compatible pin within the private v0.0.x series. Its next render preserves your pin, account model, App providers, route edits, and seeded migration history. [Module-only upgrade check](../integration/module-pin.sh) · [Pin preservation check](../integration/owner-pin.sh)
 
 ## Maintain a local copy
 
 For changes to the library's credential or session implementation, copy the selected revision to `third_party/goforj-auth` and record its upstream commit. Keep the module declaration in that copy. Select the copy from the Project's module root.
 
 ```sh
-go mod edit -replace=github.com/goforj/auth=./third_party/goforj-auth
+./third_party/goforj-auth/integration/use-local-gorm.sh ./third_party/goforj-auth
 ```
 
-Rerendering preserves the replacement. To return to upstream, run `go mod edit -dropreplace=github.com/goforj/auth` and select the desired revision with `go get`.
+Rerendering preserves these replacements. To return to upstream, remove all three and [select the desired revision](adapters.md#upgrade-from-the-single-module).
+
+```sh
+go mod edit -dropreplace=github.com/goforj/auth \
+  -dropreplace=github.com/goforj/auth/authgorm \
+  -dropreplace=github.com/goforj/auth/session/gormsession
+```

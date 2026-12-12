@@ -44,8 +44,9 @@ func (provider *fakeProvider) AuthCodeURL(state *oauth.State, redirectURI string
 func (provider *fakeProvider) roundTrip(start authgorm.OAuthStart) (authgorm.OAuthCompleteInput, error) {
 	cookies := authweb.Cookies{}
 	outbound := httptest.NewRecorder()
-	cookieName := "oauth_binding_" + start.State
-	http.SetCookie(outbound, cookies.Cookie(cookieName, start.BrowserBinding, start.ExpiresAt))
+	// example:write-binding
+	cookies.WriteOAuthBinding(outbound, start.State, start.BrowserBinding, start.ExpiresAt)
+	// example:end-write-binding
 	http.Redirect(outbound, httptest.NewRequest(http.MethodGet, "https://app.example.test/provider", nil), start.AuthorizationURL, http.StatusFound)
 	callback, err := provider.authorize(outbound.Header().Get("Location"))
 	if err != nil {
@@ -54,12 +55,15 @@ func (provider *fakeProvider) roundTrip(start authgorm.OAuthStart) (authgorm.OAu
 	for _, cookie := range outbound.Result().Cookies() {
 		callback.AddCookie(cookie)
 	}
-	binding, err := callback.Cookie("oauth_binding_" + callback.URL.Query().Get("state"))
+	response := httptest.NewRecorder()
+	// example:take-binding
+	query := callback.URL.Query()
+	binding, err := cookies.TakeOAuthBinding(response, callback, query.Get("state"))
 	if err != nil {
 		return authgorm.OAuthCompleteInput{}, err
 	}
-	query := callback.URL.Query()
-	return authgorm.OAuthCompleteInput{State: query.Get("state"), Code: query.Get("code"), BrowserBinding: binding.Value}, nil
+	return authgorm.OAuthCompleteInput{State: query.Get("state"), Code: query.Get("code"), BrowserBinding: binding}, nil
+	// example:end-take-binding
 }
 
 // authorize simulates consent and a browser GET callback without opening a network connection.

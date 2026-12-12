@@ -1,7 +1,8 @@
-package authweb_test
+package authgorm_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,7 +35,7 @@ func TestProtectRealBrowserService(t *testing.T) {
 	if err := db.AutoMigrate(&gormsession.Record{}); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../authgorm/migrations/000004_browser_sessions.sqlite.sql")
+	migration, err := os.ReadFile("migrations/000004_browser_sessions.sqlite.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +92,40 @@ func TestProtectRealBrowserService(t *testing.T) {
 	if w := request("expired", refresh.Encode()); w.Code != http.StatusNoContent || len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].Name != "auth_access" {
 		t.Fatal("real protected recovery failed to publish access-only renewal")
 	}
-	if err := gormsession.New(open, 0).Revoke(context.Background(), 1, row.ID); err != nil {
-		t.Fatal(err)
+	// Recovery can renew access before the logout operation sees the verified principal.
+	cookies := authweb.Cookies{}
+	store := gormsession.New(open, 0)
+	protect := authweb.Protect(cookies, browser.Authenticate, func(*http.Request) session.Client { return client })
+	logout := func(accessValue string, revoke func(context.Context, int64, string) error) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "https://example.test/logout", nil)
+		r.AddCookie(&http.Cookie{Name: "auth_access", Value: accessValue})
+		r.AddCookie(&http.Cookie{Name: "auth_refresh", Value: refresh.Encode()})
+		w := httptest.NewRecorder()
+		protect(authweb.LogoutHandler(cookies, revoke)).ServeHTTP(w, r)
+		return w
+	}
+	failed := logout("expired", func(ctx context.Context, accountID int64, sessionID string) error {
+		if accountID != 1 || sessionID != row.ID {
+			t.Fatal("logout targeted another session")
+		}
+		return errors.New("private database failure")
+	})
+	updates := failed.Result().Cookies()
+	if failed.Code != http.StatusInternalServerError || strings.Contains(failed.Body.String(), "private") ||
+		len(updates) != 1 || updates[0].Name != "auth_access" || updates[0].MaxAge <= 0 {
+		t.Fatal("failed logout must preserve the committed access renewal")
+	}
+	renewed := updates[0].Value
+	if _, err := store.Authenticate(t.Context(), signer, renewed); err != nil {
+		t.Fatalf("renewed access unusable after failed logout: %v", err)
+	}
+	retried := logout(renewed, store.Revoke)
+	cleared := retried.Result().Cookies()
+	if retried.Code != http.StatusNoContent || len(cleared) != 2 || cleared[0].MaxAge != -1 || cleared[1].MaxAge != -1 {
+		t.Fatal("successful logout retry must expire both cookies")
+	}
+	if _, err := store.Authenticate(t.Context(), signer, renewed); !errors.Is(err, gormsession.ErrInactive) {
+		t.Fatalf("retry left the renewed session active: %v", err)
 	}
 	if w := request(access, refresh.Encode()); w.Code != http.StatusUnauthorized || len(w.Result().Cookies()) != 0 || calls != 2 {
 		t.Fatal("revoked session reached protected handler")

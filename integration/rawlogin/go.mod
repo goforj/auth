@@ -4,6 +4,8 @@ go 1.25.0
 
 require (
 	github.com/goforj/auth v0.0.0
+	github.com/goforj/auth/authsql v0.0.0
+	github.com/goforj/auth/oauthflow/oauthsql v0.0.0
 	github.com/jackc/pgx/v5 v5.9.2
 	golang.org/x/crypto v0.33.0
 )
@@ -20,4 +22,8 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 )
 
-replace github.com/goforj/auth => ../..
+replace (
+	github.com/goforj/auth => ../..
+	github.com/goforj/auth/authsql => ../../authsql
+	github.com/goforj/auth/oauthflow/oauthsql => ../../oauthflow/oauthsql
+)

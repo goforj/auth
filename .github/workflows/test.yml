@@ -13,17 +13,24 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      - run: make check-generated
+          cache-dependency-path: "**/go.sum"
+      - run: make check-generated check-modules
+      - name: Upgrade an external consumer and install each driver independently
+        env:
+          GOPRIVATE: github.com/goforj/auth
+          AUTH_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: ./scripts/check-driver-upgrade.sh "$AUTH_REF"
       - run: make vet
       - run: make test
       - run: make test-integration
       - name: Scan reachable dependency vulnerabilities
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
-          govulncheck ./...
-          (cd examples/goforj-web && govulncheck ./...)
-          (cd integration/sqlsessions && govulncheck -test ./...)
-          (cd integration/rawlogin && govulncheck -test ./...)
+          while read -r kind dir; do
+            case "$kind" in
+              published|tooling) (cd "$dir" && GOWORK=off govulncheck -test ./...) ;;
+            esac
+          done < scripts/module-manifest.txt
   browser-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 30

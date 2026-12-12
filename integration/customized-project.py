@@ -87,7 +87,7 @@ def main():
         test = project / "internal/auth/project_delivery_test.go"
         test.write_text(presentation_test)
         subprocess.run(["gofmt", "-w", user, delivery, forward, test], check=True)
-        run(["go", "mod", "edit", "-replace=github.com/goforj/auth=./third_party/local-auth"], project, env)
+        run([str(module / "integration/use-local-gorm.sh"), "./third_party/local-auth"], project, env)
         owned = [user, delivery, test, *forward.parent.glob("[0-9]*.go")]
         hashes = {file: hashlib.sha256(file.read_bytes()).digest() for file in owned}
         for _ in range(2):

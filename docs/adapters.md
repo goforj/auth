@@ -33,6 +33,26 @@ mux.Handle("POST /logout", protect(authweb.LogoutHandler(cookies, browser.Revoke
 
 For direct password login without HTTP, use `auth.New(store).Authenticate(ctx, input)`. See the [shared HTTP and transaction tests](../integration/sqlsessions/adapters_test.go) for the complete setup.
 
+## Upgrade from the single module
+
+The four persistence drivers have their own `go.mod` files. Go ignores replacements in dependencies. Select the core and the drivers your App imports together, then run `go mod tidy`. Keeping the old core alongside a new driver can cause an ambiguous import because both contain the same package.
+
+For GORM, including session storage, run the following commands in your App.
+
+```sh
+go get github.com/goforj/auth@latest github.com/goforj/auth/authgorm@latest github.com/goforj/auth/session/gormsession@latest
+go mod tidy
+```
+
+For PostgreSQL through `database/sql`, omit the last module if you do not use provider sign-in.
+
+```sh
+go get github.com/goforj/auth@latest github.com/goforj/auth/authsql@latest github.com/goforj/auth/oauthflow/oauthsql@latest
+go mod tidy
+```
+
+For a pinned deployment, replace each `latest` with the same published release or commit. The module split changes neither your Go imports nor stored records. Adopting the newer browser API separately requires the [session migration](#migrate-the-session-table).
+
 ## What changed
 
 | Concern | Existing GORM path | Shared workflows |
@@ -183,16 +203,13 @@ Run from the repository root with a C compiler for SQLite, Docker and OpenSSL. T
 
 ```sh
 export GOWORK=off
-go vet ./...
-go test -race -count=1 ./...
-go -C examples/goforj-web vet ./...
-go -C examples/goforj-web test -race ./...
+make check-modules vet test test-integration
 ./integration/rawlogin/verify.sh
 ```
 
 The final command starts temporary PostgreSQL 16 and MySQL 8.4 containers on loopback. It runs the standalone consumer and the SQL integration module. The adapter tests check HTTP behavior, competing refresh and failure counters, stale passwords, signer and insert failures, deferred PostgreSQL commit failures, expiry and revocation. GORM runs against both databases. Raw SQL targets PostgreSQL.
 
-Run `./integration/rawlogin/check-core.sh` without Docker to inspect dependencies. Core imports neither GORM nor `database/sql`. The script builds a temporary password-only SQL consumer and checks that it imports neither provider clients nor GORM. The full provider consumer also compiles without GORM. The current root module still requires GORM for other packages. The script also builds a disposable module with the shared workflows, provider clients, PostgreSQL adapter and HTTP helpers. After `go mod tidy`, its module graph excludes GORM. The script leaves module paths and release boundaries in the repository intact.
+Run `make check-modules` without Docker to verify module inventory, dependency files, and import isolation. The core and both PostgreSQL driver modules exclude GORM and SQLite. The standalone password example also checks that the binary excludes OAuth clients.
 
 ## Compatibility
 

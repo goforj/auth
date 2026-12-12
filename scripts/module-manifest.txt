@@ -1,0 +1,10 @@
+# classification module-directory
+published .
+published session/gormsession
+published authgorm
+published authsql
+published oauthflow/oauthsql
+tooling examples
+tooling examples/goforj-web
+tooling integration/rawlogin
+tooling integration/sqlsessions

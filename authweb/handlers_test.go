@@ -187,3 +187,23 @@ func TestLogoutHandler(t *testing.T) {
 		})
 	}
 }
+
+// TestLoginWithCookiesExchange keeps the public JSON adapter usable without changing its return type.
+func TestLoginWithCookiesExchange(t *testing.T) {
+	r := httptest.NewRequest("POST", "/login", strings.NewReader(`{"login":"alice","password":"test"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	exchange := authweb.JSON(w, r)
+	calls := 0
+	login := func(context.Context, auth.LoginInput) (string, authweb.SessionTokens, error) {
+		calls++
+		return "", authweb.SessionTokens{}, auth.ErrInvalidCredentials
+	}
+	withoutWriter := struct{ authweb.Exchange }{exchange}
+	if err := authweb.LoginWithCookies(withoutWriter, authweb.Cookies{}, auth.GrantClient{}, login); err == nil || calls != 0 {
+		t.Fatal("a missing response writer must fail before consuming the login")
+	}
+	if err := authweb.LoginWithCookies(exchange, authweb.Cookies{}, auth.GrantClient{}, login); err != nil || calls != 1 || w.Code != 401 || len(w.Result().Cookies()) != 2 {
+		t.Fatalf("JSON cookie handling failed: %v", err)
+	}
+}

@@ -22,6 +22,9 @@ type jsonExchange struct {
 	request *http.Request
 }
 
+// ResponseWriter keeps cookie and JSON writes on the same response.
+func (r jsonExchange) ResponseWriter() http.ResponseWriter { return r.writer }
+
 // Context returns the caller's request-scoped context.
 func (r jsonExchange) Context() context.Context { return r.request.Context() }
 

@@ -11,13 +11,30 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authgorm"
 	"github.com/goforj/auth/authweb"
 	"github.com/goforj/auth/session"
 )
 
 // middlewareProfile represents a Project's credential-free public account view.
 type middlewareProfile struct{ DisplayName string }
+
+// middlewareResult exercises the HTTP contract without selecting a database driver.
+type middlewareResult[P any] struct {
+	Principal auth.Principal
+	Profile   P
+	Tokens    *session.TokenPair
+}
+
+// Context preserves the caller's request values when attaching a verified principal.
+func (r middlewareResult[P]) Context(ctx context.Context) context.Context {
+	return auth.WithPrincipal(ctx, r.Principal)
+}
+
+// PublicProfile supplies the App's public view to the handler.
+func (r middlewareResult[P]) PublicProfile() P { return r.Profile }
+
+// IssuedTokens distinguishes unchanged sessions from a renewal.
+func (r middlewareResult[P]) IssuedTokens() *session.TokenPair { return r.Tokens }
 
 // middlewareContextKey carries App-owned request state through authentication.
 type middlewareContextKey struct{}
@@ -27,7 +44,7 @@ func TestProtectSuccess(t *testing.T) {
 	for _, mode := range []string{"unchanged", "access only", "successor"} {
 		t.Run(mode, func(t *testing.T) {
 			cookies := authweb.Cookies{AccessName: "staff_access", RefreshName: "staff_refresh", Path: "/staff"}
-			result := authgorm.BrowserResult[middlewareProfile]{Principal: auth.Principal{AccountID: 7, SessionID: "session"}, Account: authgorm.BrowserAccount[middlewareProfile]{Profile: middlewareProfile{"Alice"}}}
+			result := middlewareResult[middlewareProfile]{Principal: auth.Principal{AccountID: 7, SessionID: "session"}, Profile: middlewareProfile{"Alice"}}
 			if mode != "unchanged" {
 				result.Tokens = &session.TokenPair{AccessToken: "new-access", AccessExpiresAt: time.Now().Add(time.Hour)}
 				if mode == "successor" {
@@ -41,7 +58,7 @@ func TestProtectSuccess(t *testing.T) {
 			r.AddCookie(&http.Cookie{Name: "staff_access", Value: "present-access"})
 			r.AddCookie(&http.Cookie{Name: "staff_refresh", Value: "present-refresh"})
 			called := false
-			authenticate := func(got context.Context, access, refresh string, client session.Client) (authgorm.BrowserResult[middlewareProfile], error) {
+			authenticate := func(got context.Context, access, refresh string, client session.Client) (middlewareResult[middlewareProfile], error) {
 				if got != ctx || access != "present-access" || refresh != "present-refresh" || client.IPAddress != "trusted-address" || client.UserAgent != "trusted-agent" {
 					t.Fatal("lost request credentials, context, or App-selected client")
 				}
@@ -97,8 +114,8 @@ func TestProtectFailure(t *testing.T) {
 		{"invalid session", nil, auth.Principal{AccountID: 1}, http.StatusInternalServerError, "authentication unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			authenticate := func(context.Context, string, string, session.Client) (authgorm.BrowserResult[middlewareProfile], error) {
-				return authgorm.BrowserResult[middlewareProfile]{Principal: tc.principal, Tokens: &session.TokenPair{AccessToken: "secret"}}, tc.err
+			authenticate := func(context.Context, string, string, session.Client) (middlewareResult[middlewareProfile], error) {
+				return middlewareResult[middlewareProfile]{Principal: tc.principal, Tokens: &session.TokenPair{AccessToken: "secret"}}, tc.err
 			}
 			handler := authweb.Protect(authweb.Cookies{}, authenticate, func(*http.Request) session.Client { return session.Client{} })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("failed authentication invoked next") }))
 			w := httptest.NewRecorder()
@@ -133,8 +150,8 @@ func TestReadCookies(t *testing.T) {
 
 // TestProtectNilPublicProfile keeps successful verification independent of optional public profile content.
 func TestProtectNilPublicProfile(t *testing.T) {
-	authenticate := func(context.Context, string, string, session.Client) (authgorm.BrowserResult[any], error) {
-		return authgorm.BrowserResult[any]{Principal: auth.Principal{AccountID: 1, SessionID: "session"}}, nil
+	authenticate := func(context.Context, string, string, session.Client) (middlewareResult[any], error) {
+		return middlewareResult[any]{Principal: auth.Principal{AccountID: 1, SessionID: "session"}}, nil
 	}
 	handler := authweb.Protect(authweb.Cookies{}, authenticate, func(*http.Request) session.Client { return session.Client{} })(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		profile, ok := authweb.ProfileFromContext[any](r.Context())

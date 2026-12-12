@@ -19,6 +19,7 @@ import (
 	"github.com/goforj/auth"
 	"github.com/goforj/auth/authgorm"
 	"github.com/goforj/auth/oauth"
+	"github.com/goforj/auth/session"
 	"github.com/goforj/auth/session/gormsession"
 	"golang.org/x/crypto/bcrypt"
 	gormmysql "gorm.io/driver/mysql"
@@ -45,6 +46,7 @@ func TestSQLAccountTransactions(t *testing.T) {
 			db, other := transactionDB(t, backend.name, backend.dsn, false)
 			t.Run("login then reset", func(t *testing.T) { sqlLoginReset(t, db, other, false) })
 			t.Run("reset then login", func(t *testing.T) { sqlLoginReset(t, db, other, true) })
+			t.Run("browser signing rollback", func(t *testing.T) { sqlBrowserLogin(t, db, other) })
 			t.Run("login session failure rollback", func(t *testing.T) { sqlLoginRollback(t, backend.name, db) })
 			t.Run("reset single claim and rollback", func(t *testing.T) { sqlGrantClaims(t, backend.name, db, other) })
 			t.Run("oauth state single claim", func(t *testing.T) { sqlOAuthClaim(t, db, other) })
@@ -335,6 +337,40 @@ func transactionConstraint(t *testing.T, dialect string, db *gorm.DB, name, pred
 	}
 }
 
+// sqlBrowserLogin observes a failed signing attempt and a successful retry from a second pool.
+func sqlBrowserLogin(t *testing.T, db, other *gorm.DB) {
+	t.Helper()
+	id, input := transactionAccount(t, db, "browser-signing")
+	login := transactionLogin(db, authgorm.DefaultLocalAccounts)
+	broken := login.BrowserLogin(&session.AccessTokens{}, time.Minute)
+	if name, pair, err := broken(t.Context(), input); !errors.Is(err, session.ErrInvalidAccess) || name != "" || pair != (session.TokenPair{}) {
+		t.Fatalf("unexpected signer failure: %v", err)
+	}
+	var count int64
+	if err := other.Table("auth_sessions").Where("user_id = ?", id).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("signer failure left %d sessions: %v", count, err)
+	}
+	if err := other.Table("users").Where("id = ? AND last_login_at IS NOT NULL", id).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("signer failure changed login time: %v", err)
+	}
+	signer, err := session.NewAccessTokens([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	callback := login.BrowserLogin(signer, time.Minute)
+	_, pair, err := callback(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := signer.Verify(pair.AccessToken)
+	if err != nil || access.AccountID != id {
+		t.Fatalf("invalid retry claims: %v", err)
+	}
+	if err := other.Table("auth_sessions").Where("user_id = ? AND id = ?", id, access.SessionID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("retry committed %d matching sessions: %v", count, err)
+	}
+}
+
 // sqlLoginRollback checks that a real session constraint rolls account counters and the login/IP tracker back together.
 func sqlLoginRollback(t *testing.T, dialect string, db *gorm.DB) {
 	t.Helper()
@@ -523,6 +559,14 @@ func sqlOAuthRollback(t *testing.T, dialect string, db *gorm.DB, existing bool) 
 		t.Fatal("failed OAuth session published local changes")
 	}
 	drop()
+	input = beginTransactionOAuth(t, flows, provider)
+	result, pair, err := flows.CompleteBrowser(t.Context(), provider, input, &session.AccessTokens{}, time.Minute, nil)
+	if !errors.Is(err, session.ErrInvalidAccess) || result.AccountID != 0 || pair != (session.TokenPair{}) {
+		t.Fatalf("unexpected provider signing outcome: %v", err)
+	}
+	if _, err := flows.Complete(t.Context(), provider, input); !errors.Is(err, authgorm.ErrOAuthState) {
+		t.Fatalf("signing failure allowed callback replay: %v", err)
+	}
 	want := int64(0)
 	if existing {
 		want = 1

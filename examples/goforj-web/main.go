@@ -2,62 +2,69 @@
 package main
 
 import (
-	"context"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authgorm"
 	"github.com/goforj/auth/authweb"
-	"github.com/goforj/auth/examples/internal/demo"
+	"github.com/goforj/auth/session"
 	"github.com/goforj/web"
 	"github.com/goforj/web/adapter/echoweb"
 	"github.com/labstack/echo/v5"
-	"gorm.io/gorm"
 )
 
 // main gives the example its own account and session tables.
-func main() { demo.Run(run, demo.Accounts) }
-
-// run serves the login route with the same cookie and password policies on every request.
-func run(ctx context.Context, db *gorm.DB) error {
-	open := func() (*gorm.DB, error) { return db, nil }
-	enroll := authgorm.NewEnrollment(open, auth.PasswordPolicy{MinLength: 12})
-	_, err := enroll.CreateLocal(ctx, auth.LocalCredentials{
-		Username: "alice", Email: "alice@example.test", Password: "example-only password", Active: true,
-	}, authgorm.CreateAccount)
-	if err != nil {
-		return err
+func main() {
+	if err := start(); err != nil {
+		log.Fatal(err)
 	}
+}
 
-	signer, err := demo.Signer()
-	if err != nil {
-		return err
-	}
-	login := authgorm.NewLocalAuthentication(open, authgorm.DefaultLocalAccounts, auth.LoginPolicy{}).
-		WithBrowserSessions(30 * time.Minute)
-	authenticate := func(ctx context.Context, input auth.LoginInput) (string, authweb.SessionTokens, error) {
-		account, err := login.Authenticate(ctx, input)
-		if err != nil {
-			return "", authweb.SessionTokens{}, err
-		}
-		tokens, err := demo.Tokens(signer, account, 15*time.Minute)
-		return account.Username, tokens, err
-	}
-
-	server := echoweb.New()
-	// This server accepts direct connections, so only the socket peer identifies the client.
-	server.Echo().IPExtractor = echo.ExtractIPDirect()
+// routes accepts any browser store so the App can choose its own persistence.
+func routes(store auth.BrowserStore, signer auth.AccessCredentials) http.Handler {
+	server := directServer()
 	router := server.Router()
 	cookies := authweb.Cookies{}
 	// example:web-login
+	browser := auth.NewBrowser(store, signer).WithIdleTimeout(30 * time.Minute)
 	router.POST("/login", func(c web.Context) error {
 		client := auth.GrantClient{UserAgent: c.Header("User-Agent"), IPAddress: c.RealIP()}
-		w := c.ResponseWriter()
-		return authweb.Login(c, client, authenticate,
-			func(tokens authweb.SessionTokens) { cookies.Write(w, tokens) },
-			func() { cookies.Clear(w) },
-		)
+		return authweb.LoginWithCookies(c, cookies, client, browser.Login)
 	})
 	// example:end-web-login
-	return tryLogin(server)
+	protect := authweb.Protect(cookies, browser.Authenticate, directClient)
+	router.POST("/refresh", route(authweb.RefreshHandler(cookies, browser.Refresh, directClient)))
+	router.GET("/me", route(protect(http.HandlerFunc(profile))))
+	router.POST("/logout", route(protect(authweb.LogoutHandler(cookies, browser.Revoke))))
+	return server
+}
+
+// route mounts an HTTP handler on the GoForj web router.
+func route(handler http.Handler) web.Handler {
+	return func(c web.Context) error {
+		handler.ServeHTTP(c.ResponseWriter(), c.Request())
+		return nil
+	}
+}
+
+// profile exposes only the username from the verified profile.
+func profile(w http.ResponseWriter, r *http.Request) {
+	username, _ := authweb.ProfileFromContext[string](r.Context())
+	fmt.Fprint(w, username)
+}
+
+// directServer trusts the socket peer because this example accepts direct connections.
+func directServer() *echoweb.Adapter {
+	server := echoweb.New()
+	server.Echo().IPExtractor = echo.ExtractIPDirect()
+	return server
+}
+
+// directClient uses the same direct connection policy as the login route.
+func directClient(r *http.Request) session.Client {
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return session.Client{UserAgent: r.UserAgent(), IPAddress: ip}
 }
