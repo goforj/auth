@@ -10,12 +10,14 @@ import (
 func ExampleRefreshToken() {
 	token, err := session.NewRefreshToken("session-42")
 	if err != nil {
-		panic(err)
+		fmt.Println(err)
+		return
 	}
 	storedDigest := token.Digest()
 	presented, err := session.ParseRefreshToken(token.Encode())
 	if err != nil {
-		panic(err)
+		fmt.Println(err)
+		return
 	}
 	fmt.Println(presented.SessionID(), presented.Matches(storedDigest))
 	// Output: session-42 true
