@@ -3,18 +3,12 @@ package authgorm
 import (
 	"context"
 	"errors"
-	"net"
-	"strings"
 	"time"
 
 	"github.com/goforj/auth"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-// invalidPasswordHash preserves bcrypt work for missing users without accepting a credential.
-const invalidPasswordHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9r4XN0S7MsOoJ162i3A1Q9nX6F6e6"
 
 // LocalAuthentication authenticates credentials with transaction-bound account and session mutations.
 type LocalAuthentication struct {
@@ -94,22 +88,4 @@ func lockLoginAttempt(ctx context.Context, tx *gorm.DB, identifier, ip string, n
 	}
 	err = tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope = ? AND identifier = ? AND ip_address = ?", "login", identifier, ip).Take(&attempt).Error
 	return attempt, err
-}
-
-// hasLocalPassword distinguishes real bcrypt credentials from initial provider-only placeholders.
-func hasLocalPassword(hash string) bool {
-	if hash == invalidPasswordHash {
-		return false
-	}
-	_, err := bcrypt.Cost([]byte(hash))
-	return err == nil
-}
-
-// normalizeLoginIP retains the original host/port normalization for throttle keys and session metadata.
-func normalizeLoginIP(value string) string {
-	value = strings.TrimSpace(value)
-	if host, _, err := net.SplitHostPort(value); err == nil && host != "" {
-		return strings.TrimSpace(host)
-	}
-	return value
 }

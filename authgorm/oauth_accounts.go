@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/goforj/auth"
 	"github.com/goforj/auth/internal/provideraccount"
 	"github.com/goforj/auth/oauth"
 	"github.com/goforj/auth/oauthflow"
@@ -38,7 +39,7 @@ type oauthAccountRecord struct {
 // account hides credential material while preserving legacy provider-only account behavior.
 func (row oauthAccountRecord) account() OAuthAccount {
 	// The legacy generated provider account hash is a timing placeholder, not a sign-in method.
-	return OAuthAccount{ID: row.ID, Username: row.Username, Email: row.Email, Active: row.Active, HasLocalPassword: hasLocalPassword(row.PasswordHash)}
+	return OAuthAccount{ID: row.ID, Username: row.Username, Email: row.Email, Active: row.Active, HasLocalPassword: auth.Bcrypt{}.HasLocalPassword(row.PasswordHash)}
 }
 
 // Lock reserves the account write before reading, including on SQLite.

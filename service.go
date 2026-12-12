@@ -10,9 +10,6 @@ import (
 	"github.com/goforj/auth/session"
 )
 
-// placeholder preserves bcrypt work for missing users without accepting a credential.
-const placeholder = "$2a$10$7EqJtq98hPqEX7fNZaFWoOHi9r4XN0S7MsOoJ162i3A1Q9nX6F6e6"
-
 // Service runs the login policy independently of the storage implementation.
 type Service struct {
 	store       LoginStore

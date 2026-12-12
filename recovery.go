@@ -7,8 +7,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 // GrantOptions sets recovery lifetimes, optional resend throttles, and explicit development token exposure.
@@ -45,12 +43,6 @@ func NewGrants(store GrantStore, passwords PasswordPolicy, delivery GrantDeliver
 type RecoveryPasswords interface {
 	Passwords
 	HasLocalPassword(hash string) bool
-}
-
-// HasLocalPassword excludes provider-only placeholders and unrecognized encodings.
-func (Bcrypt) HasLocalPassword(hash string) bool {
-	_, err := bcrypt.Cost([]byte(hash))
-	return err == nil && hash != placeholder
 }
 
 // WithPasswords returns a copy using the Project codec for both verification and replacement.

@@ -61,6 +61,7 @@ func TestLoginAdapters(t *testing.T) {
 			t.Run("sliding", func(t *testing.T) { checkSliding(t, db, other, store, peer, key) })
 			t.Run("expiry", func(t *testing.T) { checkFixedExpiry(t, db, store, key) })
 			t.Run("stale password", func(t *testing.T) { checkStale(t, db, other, store) })
+			t.Run("exact credential", func(t *testing.T) { checkExactCredential(t, db, other, store) })
 			t.Run("denials", func(t *testing.T) { checkDenials(t, db, store, peer) })
 			t.Run("provider", func(t *testing.T) { checkProviderAdapters(t, name, db, other, peer, key) })
 			t.Run("eligibility", func(t *testing.T) { checkEligibility(t, name, db, other, key) })
@@ -509,5 +510,31 @@ func checkPendingRefresh(t *testing.T, db, other *gorm.DB, store auth.BrowserSto
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("refresh did not reach the session write")
+	}
+}
+
+// checkExactCredential requires byte equality even when a Project uses case-insensitive text columns.
+func checkExactCredential(t *testing.T, db, other *gorm.DB, store auth.BrowserStore) {
+	ctx := t.Context()
+	id, in := transactionAccount(t, db, "exact")
+	if err := db.Exec("UPDATE users SET password_hash='encoded-A' WHERE id=?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := store.WithinLogin(ctx, func(tx auth.LoginTx) error {
+		observed, err := tx.ByLogin(ctx, in.Login)
+		if err != nil {
+			return err
+		}
+		if err := other.Exec("UPDATE users SET password_hash='encoded-a' WHERE id=?", id).Error; err != nil {
+			return err
+		}
+		matched, err := tx.CompleteLogin(ctx, observed, time.Now().UTC())
+		if matched {
+			return errors.New("credential changed after the last read")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

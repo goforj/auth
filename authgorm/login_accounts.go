@@ -80,7 +80,14 @@ func (accounts *localAccounts) RecordFailure(ctx context.Context, id int64, poli
 // CompleteLogin guards the observed password and current eligibility while acquiring the account write lock.
 // A reset either commits first and defeats this guard, or follows this transaction and revokes its session.
 func (accounts *localAccounts) CompleteLogin(ctx context.Context, observed auth.Credential, now time.Time) (bool, error) {
-	query := accounts.db.WithContext(ctx).Model(&localAccount{}).Where("id = ? AND password_hash = ? AND active = ? AND (locked_until IS NULL OR locked_until <= ?)", observed.ID, observed.PasswordHash, true, now)
+	query := accounts.db.WithContext(ctx).Model(&localAccount{}).
+		Where("id = ? AND active = ? AND (locked_until IS NULL OR locked_until <= ?)", observed.ID, true, now)
+	// MySQL's default text collation can equate distinct credential encodings.
+	if accounts.db.Dialector.Name() == "mysql" {
+		query = query.Where("CAST(password_hash AS BINARY) = ?", observed.PasswordHash)
+	} else {
+		query = query.Where("password_hash = ?", observed.PasswordHash)
+	}
 	result := query.Updates(map[string]any{"failed_login_attempts": 0, "locked_until": nil, "last_login_at": now, "last_seen_at": now, "updated_at": now})
 	if result.Error != nil {
 		return false, result.Error
