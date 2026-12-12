@@ -2,6 +2,10 @@ github.com/coreos/go-oidc/v3 v3.22.0 h1:y8M77qLxyngarwgF2GyM8BNksxlcvofh5o/47cZN
 github.com/coreos/go-oidc/v3 v3.22.0/go.mod h1:hXahH/nlbP1Mi2E5FvVsIQVa6ZM2UlLSDizduhbtoDw=
 github.com/go-jose/go-jose/v4 v4.1.8 h1:k38WifTutpGuqt6Imq9xW1OgCvnWFri0Nz7FnfiACM8=
 github.com/go-jose/go-jose/v4 v4.1.8/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
+github.com/goforj/auth v0.0.0-20261212064147-95e9d66b67d7 h1:sHO4iKub5g7WxL1u80ce4Cjga+5i90Km0NNR1uY9tqM=
+github.com/goforj/auth v0.0.0-20261212064147-95e9d66b67d7/go.mod h1:35Rj2oq4xUgy9euj6ZeH4vNZxDbwywVoaRDNyhSHRuA=
+github.com/goforj/auth/authsql v0.0.0-20261212064147-95e9d66b67d7 h1:u5TC9unhWK/BeVlnKuT3jJR2L9uPGuLT2vWJ1alxNxM=
+github.com/goforj/auth/authsql v0.0.0-20261212064147-95e9d66b67d7/go.mod h1:y7RvYxt3JZzaDszCkESR9IBbe+Qo0AAsopOcUkdoE4A=
 github.com/golang-jwt/jwt/v5 v5.4.0 h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM=
 github.com/golang-jwt/jwt/v5 v5.4.0/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 golang.org/x/crypto v0.33.0 h1:IOBPskki6Lysi0lo9qQvbxiQ+FvsCC/YWOecCHAixus=

@@ -8,9 +8,10 @@ The driver manifests pin the first split commit, `95e9d66b67d7`. Preserve that c
 
 ## Prepare a release
 
-1. Choose one semantic version for the core and drivers. Pin sibling requirements to reachable revisions that supply the APIs each driver needs. Use published versions when available. A tag planned for this release cannot satisfy a pre-release consumer check. Keep relative replacements for checkout tests. Go ignores those replacements in downstream modules.
+1. Choose one semantic version for the core and drivers. Pin sibling requirements to reachable revisions that supply the APIs each driver needs. Use published versions when available. A tag planned for this release cannot satisfy a pre-release consumer check. Keep published manifests free of replacements. The Make targets use [temporary module files](local-modfile.sh) to test the checkout.
 2. Run `make check-modules check-generated vet test test-integration` and `./integration/rawlogin/verify.sh`. Review the changes to each module manifest.
-3. For an authorized release, use the same release commit for each tag below. Tag the core first, followed by the session and SQL drivers, then their dependents.
+3. Check the coordinated pins with `scripts/check-module-manifest.sh vX.Y.Z` once the release tooling has staged them. This check works offline before the tags exist.
+4. For an authorized release, use the same release commit for each tag below. Tag the core first, followed by the session and SQL drivers, then their dependents.
 
 | Module directory | Tag pattern |
 | --- | --- |

@@ -8,5 +8,3 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	golang.org/x/crypto v0.33.0 // indirect
 )
-
-replace github.com/goforj/auth => ..

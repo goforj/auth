@@ -20,8 +20,3 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )
-
-replace (
-	github.com/goforj/auth => ..
-	github.com/goforj/auth/session/gormsession => ../session/gormsession
-)

@@ -14,8 +14,3 @@ require (
 	golang.org/x/crypto v0.33.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 )
-
-replace (
-	github.com/goforj/auth => ../..
-	github.com/goforj/auth/authsql => ../../authsql
-)
