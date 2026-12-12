@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify package isolation and a possible module split without changing any existing module paths.
+# Verify the real root and standalone SQL consumer graphs without a Go workspace.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -32,6 +32,7 @@ GO
   cd "$work/password"
   go mod init example.com/password
   go mod edit -require=github.com/goforj/auth@v0.0.0 -replace="github.com/goforj/auth=$root"
+  go mod edit -replace="github.com/goforj/auth/authsql=$root/authsql"
   go mod tidy
   go build .
   go list -deps . > "$work/passwords"
@@ -45,20 +46,10 @@ if grep -E '^(database/sql|gorm\.io/)' "$work/core" || grep -E '^gorm\.io/' "$wo
   echo 'unexpected storage dependency' >&2
   exit 1
 fi
-# Use Go's package inventory to copy only production sources, including any future imports.
-mkdir "$work/module"
-for pkg in . session authsql authweb oauth oauthflow oauthflow/oauthsql internal/owners internal/provideraccount; do
-  mkdir -p "$work/module/$pkg"
-  for file in $(go list -f '{{range .GoFiles}}{{.}} {{end}}' "./$pkg"); do
-    cp "$pkg/$file" "$work/module/$pkg/"
-  done
+for dir in . authsql oauthflow/oauthsql integration/rawlogin "$work/password"; do
+  go -C "$dir" list -m -f '{{.Path}}' all > "$work/modules"
+  if grep -E '^(gorm\.io/|github.com/goforj/auth/(authgorm|session/gormsession)$|github.com/mattn/go-sqlite3$)' "$work/modules"; then
+    echo "unexpected GORM or SQLite requirement in $dir" >&2
+    exit 1
+  fi
 done
-cp go.mod go.sum "$work/module"
-go -C "$work/module" mod tidy
-go -C "$work/module" build ./...
-go -C "$work/module" list -m all > "$work/modules"
-if grep -E '^gorm\.io/' "$work/modules"; then
-  echo 'unexpected GORM requirement after split' >&2
-  exit 1
-fi
-cat "$work/module/go.mod"

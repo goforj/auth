@@ -23,7 +23,7 @@ for variant in baseline oauth; do
   cd "$trial/$variant"
   awk '/^render:$/ { print; print "  auth_module: true"; next } { print }' .goforj.yml > .goforj.yml.next
   mv .goforj.yml.next .goforj.yml
-  go mod edit -replace="github.com/goforj/auth=$auth_dir"
+  "$auth_dir/integration/use-local-gorm.sh" "$auth_dir"
   "$renderer" render
   "$renderer" build
   go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/authgorm

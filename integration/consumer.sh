@@ -9,13 +9,17 @@ export GOWORK=off
 for example in goforj-web acting-as provider-sign-in; do
     cp -R "$root/examples/$example" "$work/$example"
     cd "$work/$example"
-    if [ -f go.mod ]; then
-        go mod edit -module="example.com/$example" -replace="github.com/goforj/auth=$root"
-    else
+    if [ "$example" != goforj-web ]; then
         go mod init "example.com/$example"
-        go mod edit -require=github.com/goforj/auth@v0.0.0 -replace="github.com/goforj/auth=$root"
-        go mod tidy
+    else
+        go mod edit -module="example.com/$example"
     fi
+    if [ "$example" = acting-as ]; then
+        go mod edit -replace="github.com/goforj/auth=$root"
+    else
+        "$root/integration/use-local-gorm.sh" "$root"
+    fi
+    if [ "$example" != goforj-web ]; then go mod tidy; fi
     if [ "$example" = acting-as ]; then
         go list -deps . > "$work/deps"
         if grep -Eq '^(gorm\.io/|database/sql$)' "$work/deps"; then

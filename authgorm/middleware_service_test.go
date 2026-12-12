@@ -1,4 +1,4 @@
-package authweb_test
+package authgorm_test
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func TestProtectRealBrowserService(t *testing.T) {
 	if err := db.AutoMigrate(&gormsession.Record{}); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../authgorm/migrations/000004_browser_sessions.sqlite.sql")
+	migration, err := os.ReadFile("migrations/000004_browser_sessions.sqlite.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

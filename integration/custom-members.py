@@ -80,7 +80,7 @@ def main():
         config = project / ".goforj.yml"
         config.write_text(config.read_text().replace("render:\n", "render:\n  auth_module: true\n", 1))
         if args.module:
-            run(["go", "mod", "edit", "-replace=github.com/goforj/auth=" + str(args.module.resolve())], project, env)
+            run([str(module / "integration/use-local-gorm.sh"), str(args.module.resolve())], project, env)
         for _ in range(2):
             run([renderer, "render"], project, env)
             after = hashes(owned, project)

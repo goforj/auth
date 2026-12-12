@@ -53,7 +53,7 @@ if go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/session/gorm
   exit 1
 fi
 enable_module
-go mod edit -replace="github.com/goforj/auth=$auth_dir"
+"$auth_dir/integration/use-local-gorm.sh" "$auth_dir"
 "$trial_dir/forj-private" render
 "$trial_dir/forj-private" build
 go list -deps ./internal/auth | grep -Fxq github.com/goforj/auth/session/gormsession

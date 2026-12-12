@@ -5,6 +5,10 @@ go 1.25.0
 require (
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/goforj/auth v0.0.0
+	github.com/goforj/auth/authgorm v0.0.0
+	github.com/goforj/auth/authsql v0.0.0
+	github.com/goforj/auth/oauthflow/oauthsql v0.0.0
+	github.com/goforj/auth/session/gormsession v0.0.0
 	golang.org/x/crypto v0.33.0
 	gorm.io/driver/mysql v1.6.0
 	gorm.io/driver/postgres v1.6.0
@@ -27,4 +31,10 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 )
 
-replace github.com/goforj/auth => ../..
+replace (
+	github.com/goforj/auth => ../..
+	github.com/goforj/auth/authgorm => ../../authgorm
+	github.com/goforj/auth/authsql => ../../authsql
+	github.com/goforj/auth/oauthflow/oauthsql => ../../oauthflow/oauthsql
+	github.com/goforj/auth/session/gormsession => ../../session/gormsession
+)
