@@ -27,3 +27,9 @@ type Record struct {
 
 // TableName identifies the database table for generation.
 func (Record) TableName() string { return "auth_sessions" }
+
+// String keeps session digests and browser metadata out of diagnostic messages.
+func (Record) String() string { return "[redacted session]" }
+
+// GoString preserves redaction in Go-syntax diagnostics.
+func (r Record) GoString() string { return r.String() }

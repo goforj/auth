@@ -22,9 +22,28 @@ func New(db orm.DB) Store { return Store{db} }
 
 // InsertSession stores only the digest and deadlines on the login transaction.
 func (s Store) InsertSession(ctx context.Context, in auth.LoginSession) error {
-	r := Record{ID: in.SessionID, UserID: in.AccountID, RefreshTokenHash: in.Digest, BrowserRefreshTokenHash: in.Digest,
-		ExpiresAt: in.ExpiresAt, BrowserRefreshExpiresAt: &in.ExpiresAt, AbsoluteExpiresAt: &in.AbsoluteExpiresAt, IdleTimeoutNS: int64(in.IdleTimeout),
-		CreatedAt: in.CreatedAt, UpdatedAt: in.CreatedAt, LastSeenAt: &in.CreatedAt, IPAddress: in.Client.IPAddress, UserAgent: in.Client.UserAgent}
+	if in.AccountID <= 0 || in.SessionID == "" || in.Digest == "" || in.IdleTimeout < 0 ||
+		!in.ExpiresAt.After(in.CreatedAt) || in.ExpiresAt.After(in.AbsoluteExpiresAt) {
+		return auth.ErrBrowserUnauthorized
+	}
+	in.CreatedAt = in.CreatedAt.UTC()
+	in.ExpiresAt = in.ExpiresAt.UTC()
+	in.AbsoluteExpiresAt = in.AbsoluteExpiresAt.UTC()
+	r := Record{
+		ID:                      in.SessionID,
+		UserID:                  in.AccountID,
+		RefreshTokenHash:        in.Digest,
+		BrowserRefreshTokenHash: in.Digest,
+		ExpiresAt:               in.ExpiresAt,
+		BrowserRefreshExpiresAt: &in.ExpiresAt,
+		AbsoluteExpiresAt:       &in.AbsoluteExpiresAt,
+		IdleTimeoutNS:           int64(in.IdleTimeout),
+		CreatedAt:               in.CreatedAt,
+		UpdatedAt:               in.CreatedAt,
+		LastSeenAt:              &in.CreatedAt,
+		IPAddress:               in.Client.IPAddress,
+		UserAgent:               in.Client.UserAgent,
+	}
 	return r.Query(s.db).Insert(ctx, &r)
 }
 
@@ -42,15 +61,32 @@ func (s Store) ActiveSession(ctx context.Context, id string, now time.Time) (aut
 	if err != nil {
 		return auth.ActiveSession{}, err
 	}
-	a := auth.ActiveSession{Principal: auth.Principal{AccountID: r.UserID, SessionID: r.ID}, Digest: r.RefreshTokenHash, ExpiresAt: r.ExpiresAt, AbsoluteExpiresAt: r.AbsoluteExpiresAt, IdleTimeout: time.Duration(r.IdleTimeoutNS)}
+	a := auth.ActiveSession{
+		Principal:         auth.Principal{AccountID: r.UserID, SessionID: r.ID},
+		Digest:            r.RefreshTokenHash,
+		ExpiresAt:         r.ExpiresAt,
+		AbsoluteExpiresAt: r.AbsoluteExpiresAt,
+		IdleTimeout:       time.Duration(r.IdleTimeoutNS),
+	}
 	if r.ID != id || !r.validAt(now) {
 		return auth.ActiveSession{}, auth.ErrBrowserUnauthorized
 	}
 	return a, nil
 }
 
-// RotateDigest requires the caller's account lock and transaction so a late write can roll back.
+// RotateDigest replaces the observed digest once and rolls back if the deadline passes during the write.
+// For account eligibility checks, call it on the transaction that holds the account lock.
 func (s Store) RotateDigest(ctx context.Context, a auth.ActiveSession, next string, deadline time.Time, client session.Client) error {
+	if a.AccountID <= 0 || a.SessionID == "" || a.Digest == "" || next == "" || next == a.Digest {
+		return auth.ErrBrowserUnauthorized
+	}
+	return s.db.Transaction(ctx, func(tx orm.DB) error {
+		return New(tx).rotate(ctx, a, next, deadline.UTC(), client)
+	})
+}
+
+// rotate checks expiry again inside the transaction after any contention on the row.
+func (s Store) rotate(ctx context.Context, a auth.ActiveSession, next string, deadline time.Time, client session.Client) error {
 	now := time.Now().UTC()
 	if err := owners.CheckRotation(a, deadline, now); err != nil {
 		return err
@@ -120,9 +156,13 @@ func (r revocation) Assignments(*Record) ([]string, []any) {
 
 // Revoke guards ownership even when the session identifier came from a client.
 func (s Store) Revoke(ctx context.Context, id int64, sid string) error {
+	if id <= 0 || sid == "" {
+		return auth.ErrBrowserUnauthorized
+	}
 	_, err := Record{}.Query(s.db).
 		Where("user_id = ?", id).
-		Where("revoked_at IS NULL").WhereID(sid).
+		Where("revoked_at IS NULL").
+		WhereID(sid).
 		Update(ctx, revocation{time.Now().UTC()})
 	return err
 }

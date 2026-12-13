@@ -1,0 +1,21 @@
+CREATE TABLE auth_sessions (
+    id TEXT NOT NULL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    refresh_token_hash TEXT NOT NULL,
+    refresh_rotated_at DATETIME NULL,
+    expires_at DATETIME NOT NULL,
+    revoked_at DATETIME NULL,
+    last_seen_at DATETIME NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    browser_refresh_expires_at DATETIME NULL,
+    browser_refresh_token_hash TEXT NOT NULL DEFAULT '',
+    previous_refresh_token_hash TEXT NOT NULL DEFAULT '',
+    previous_refresh_valid_until DATETIME NULL,
+    previous_refresh_user_agent TEXT NOT NULL DEFAULT '',
+    previous_refresh_ip_address TEXT NOT NULL DEFAULT '',
+    absolute_expires_at DATETIME NULL,
+    idle_timeout_ns BIGINT NOT NULL DEFAULT 0
+);
