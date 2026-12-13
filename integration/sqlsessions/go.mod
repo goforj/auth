@@ -9,6 +9,9 @@ require (
 	github.com/goforj/auth/authsql v0.0.0
 	github.com/goforj/auth/oauthflow/oauthsql v0.0.0
 	github.com/goforj/auth/session/gormsession v0.0.0
+	github.com/goforj/auth/session/ormsession v0.0.0
+	github.com/mattn/go-sqlite3 v1.14.22
+	goforj.dev/orm v0.1.0
 	golang.org/x/crypto v0.33.0
 	gorm.io/driver/mysql v1.6.0
 	gorm.io/driver/postgres v1.6.0
@@ -37,4 +40,5 @@ replace (
 	github.com/goforj/auth/authsql => ../../authsql
 	github.com/goforj/auth/oauthflow/oauthsql => ../../oauthflow/oauthsql
 	github.com/goforj/auth/session/gormsession => ../../session/gormsession
+	github.com/goforj/auth/session/ormsession => ../../session/ormsession
 )

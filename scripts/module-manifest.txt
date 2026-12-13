@@ -1,6 +1,7 @@
 # classification module-directory
 published .
 published session/gormsession
+published session/ormsession
 published authgorm
 published authsql
 published oauthflow/oauthsql
