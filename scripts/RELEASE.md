@@ -17,8 +17,9 @@ The driver manifests pin the first split commit, `95e9d66b67d7`. Preserve that c
 | --- | --- |
 | `.` | `vX.Y.Z` |
 | `session/gormsession` | `session/gormsession/vX.Y.Z` |
+| `session/ormsession` | `session/ormsession/vX.Y.Z` |
 | `authsql` | `authsql/vX.Y.Z` |
 | `authgorm` | `authgorm/vX.Y.Z` |
 | `oauthflow/oauthsql` | `oauthflow/oauthsql/vX.Y.Z` |
 
-After publication, run `./scripts/check-driver-upgrade.sh vX.Y.Z` with the released version. It upgrades a single-module consumer and builds a fresh consumer for each driver with workspaces disabled. Verify all five tags before recommending the version to Projects.
+After publication, run `./scripts/check-driver-upgrade.sh vX.Y.Z` with the released version. It upgrades a single-module consumer and builds a fresh consumer for each driver with workspaces disabled. Verify all six tags before recommending the version to Projects.
