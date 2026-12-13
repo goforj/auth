@@ -2,6 +2,8 @@
 
 Use `github.com/goforj/auth/session/ormsession` with a `goforj.dev/orm` pool or transaction. The Project owns the database and [session migrations](../../authgorm/migrations). Apply the browser and session lifetime migrations before using the driver.
 
+When the ORM routes reads to replicas, the store requests the primary for session lookups and device lists. This keeps a lagging replica from returning a revoked session.
+
 ## Manage signed-in devices
 
 Read the account and session IDs from the authenticated principal. Keep the current session when signing out other devices.

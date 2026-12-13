@@ -204,3 +204,32 @@ func TestNativeLateRotation(t *testing.T) {
 		t.Fatalf("late rotation committed: %v", err)
 	}
 }
+
+// TestNativePrimaryReads reproduces a replica that has not received a revocation yet.
+func TestNativePrimaryReads(t *testing.T) {
+	writer, _ := nativeSQLite(t)
+	replica, _ := nativeSQLite(t)
+	ctx := t.Context()
+	in := nativeLogin(t, 42)
+	for _, pool := range []*sql.DB{writer, replica} {
+		if err := ormsession.New(orm.Open(pool, orm.Config{Dialect: orm.SQLite})).InsertSession(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolve := func(_ context.Context, route orm.Route) (*sql.DB, error) {
+		if route.Write {
+			return writer, nil
+		}
+		return replica, nil
+	}
+	store := ormsession.New(orm.Open(writer, orm.Config{Dialect: orm.SQLite, Resolve: resolve}))
+	if err := store.Revoke(ctx, in.AccountID, in.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ActiveSession(ctx, in.SessionID, time.Now()); !errors.Is(err, auth.ErrBrowserUnauthorized) {
+		t.Errorf("lookup after revocation: %v", err)
+	}
+	if rows, err := store.ActiveForAccount(ctx, in.AccountID, time.Now()); err != nil || len(rows) != 0 {
+		t.Errorf("listed %d sessions after revocation: %v", len(rows), err)
+	}
+}

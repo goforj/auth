@@ -17,8 +17,8 @@ import (
 // Store shares the caller's pool or transaction. Account eligibility belongs to the login driver.
 type Store struct{ db orm.DB }
 
-// New binds session operations to the supplied ORM session.
-func New(db orm.DB) Store { return Store{db} }
+// New directs session reads to the primary so replica lag cannot undo a committed revocation.
+func New(db orm.DB) Store { return Store{db.Primary()} }
 
 // InsertSession stores only the digest and deadlines on the login transaction.
 func (s Store) InsertSession(ctx context.Context, in auth.LoginSession) error {
