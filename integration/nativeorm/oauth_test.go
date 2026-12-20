@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-
+	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/oauth"
 	"github.com/goforj/auth/oauthflow"
 	"github.com/goforj/auth/session"
@@ -127,7 +127,12 @@ func TestProviderLifecycle(t *testing.T) {
 	if _, err := browser.Authenticate(ctx, win.pair.AccessToken, "", session.Client{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := browser.Refresh(ctx, win.pair.RefreshToken, session.Client{}); err != nil {
+	native := store.Browser(key, authorm.BrowserPolicy{WriteInterval: time.Minute})
+	renewed, err := native.Refresh(ctx, win.pair.RefreshToken, session.Client{})
+	if err != nil || renewed.IssuedTokens() == nil || renewed.AccountID != win.r.AccountID {
+		t.Fatalf("provider session renewal got %v", err)
+	}
+	if _, err := browser.Refresh(ctx, renewed.IssuedTokens().RefreshToken, session.Client{}); err != nil {
 		t.Fatal(err)
 	}
 	owner := auth.Principal{AccountID: win.r.AccountID, SessionID: win.r.Login.Refresh.SessionID()}

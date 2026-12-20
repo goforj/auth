@@ -48,6 +48,37 @@ Enrollment creates the account. [Sign in](browser_test.go) before expecting an a
 
 To include enrollment in an App transaction, call `authorm.New(tx, orm.SQLite)` inside the transaction callback. Use the innermost handle for each operation. Wait for the outer commit before sending mail or writing cookies. The [transaction test](transaction_test.go) checks that an outer rollback removes the new account.
 
+## Choose the account workflow
+
+Keep signup permissions, environment settings, mail templates, and public profile fields in the App. The native store runs the database operations on the injected connection.
+
+| App operation | Library API | Example |
+| --- | --- | --- |
+| Create an account and sign in together | `browser.Register` | [Registration and rollback](profile_test.go) |
+| Create a configured account once | `store.EnsureLocal` | [Repeated bootstrap](profile_test.go) |
+| Create an account without signing in | `store.CreateLocal` | [Account enrollment](recovery_test.go) |
+| Change the display name or email | `store.UpdateProfile` | [Address changes](profile_test.go) |
+| Request and redeem links | `auth.NewGrants` with `store.Grants()` | [Delivery and redemption](recovery_test.go) |
+| Change or replace a password | `grants.ChangePassword`, `grants.ReplacePassword` | [Session revocation](recovery_test.go) |
+| List or revoke sessions | `store.Sessions().ActiveForAccount`, `browser.Revoke`, `store.Sessions().RevokeForAccount` | [Browser activity](activity_test.go) |
+| Sign in with a provider, link accounts, or unlink an identity | `oauthflow.New` with the same store | [Offline provider flow](oauth_test.go) |
+| Delete expired records | The store's `CleanupExpired` methods | [Scheduled cleanup](profile_test.go) |
+
+For immediate sign-in, pass an approved active account and the request's `session.Client` to the browser. The [registration test](profile_test.go) checks that signing failure rolls back both the account and its session.
+
+```go
+id, pair, err := browser.Register(ctx, policy, input, remember, client)
+if err != nil {
+	return err
+}
+```
+
+When email verification comes first, use `CreateLocal` and call `grants.RequestEmailVerification` with the returned account ID. Apply the App's sign-in eligibility rule through `WithAccounts`. A verification email alone does not block sign-in.
+
+To evict cached profiles and sessions, pass the App's invalidation function to `store.Grants().OnChange`. It receives an `authorm.GrantChange` after a successful write. The [profile test](profile_test.go) checks that a rollback skips the callback. If the caller owns an outer transaction, queue these changes until the caller commits.
+
+Run session, reset, verification, and login attempt cleanup from the App's scheduler. Call `CleanupExpiredOAuthStates` only when the App has the provider tables. Session cleanup passes each committed batch of deleted IDs to the optional cache callback.
+
 ## Add a required account field
 
 The [organization example](internal/users/user.go) sets a required column for both local and provider accounts. Its callback receives the transaction and prepared account fields.
