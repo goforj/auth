@@ -1,0 +1,38 @@
+package authapp
+
+import (
+	"context"
+	"goforj.dev/console"
+
+	"goforj.dev/command"
+)
+
+// SetPasswordCmd replaces a local auth user's password explicitly from the CLI.
+type SetPasswordCmd struct {
+	authService *Service
+
+	Login    string
+	Password string
+}
+
+// Define declares CLI metadata for this command.
+func (c *SetPasswordCmd) Define(cmd *command.Command) {
+	cmd.Name("auth:set-password").Summary("Set a local auth user's password")
+	cmd.Flag(&c.Login).Help("Username or email for the user").Required()
+	cmd.Flag(&c.Password).Sensitive().Help("New password for the user").Required()
+}
+
+// NewSetPasswordCmd creates a new SetPasswordCmd.
+func NewSetPasswordCmd(authService *Service) *SetPasswordCmd {
+	return &SetPasswordCmd{authService: authService}
+}
+
+// Run executes the command.
+func (c *SetPasswordCmd) Run(ctx context.Context) error {
+	user, err := c.authService.SetPassword(ctx, c.Login, c.Password)
+	if err != nil {
+		return err
+	}
+	console.Successf("updated password for %s", user.Username)
+	return nil
+}

@@ -4,7 +4,7 @@ The [manifest](module-manifest.txt) lists the modules that ship together. The ex
 
 ## Before the first release
 
-The driver manifests pin `979d9ed5d991`, which includes the native session driver. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
+The driver manifests pin `f9a6d6803e32`, which includes the native authentication and session drivers. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
 
 ## Native adapter name
 
@@ -24,7 +24,8 @@ The native authentication module is `github.com/goforj/auth/ormauth`, with packa
 | `session/ormsession` | `session/ormsession/vX.Y.Z` |
 | `authsql` | `authsql/vX.Y.Z` |
 | `ormauth` | `ormauth/vX.Y.Z` |
+| `authapp` | `authapp/vX.Y.Z` |
 | `authgorm` | `authgorm/vX.Y.Z` |
 | `oauthflow/oauthsql` | `oauthflow/oauthsql/vX.Y.Z` |
 
-After publication, run `./scripts/check-driver-upgrade.sh vX.Y.Z` with the released version. It upgrades a single-module consumer and builds a fresh consumer for each driver with workspaces disabled. Verify all seven tags before recommending the version to Projects.
+After publication, run `./scripts/check-driver-upgrade.sh vX.Y.Z` with the released version. It upgrades a single-module consumer and builds a fresh consumer for each driver with workspaces disabled. Verify all eight tags before recommending the version to Projects.

@@ -1,0 +1,64 @@
+package authapp
+
+import (
+	"context"
+	"time"
+)
+
+// LoginAttempt tracks failed login pressure for one identifier and IP pair.
+//
+//orm:columns
+type LoginAttempt struct {
+	ID             int64      `db:"id" json:"id"`
+	Scope          string     `db:"scope" json:"scope"`
+	Identifier     string     `db:"identifier" json:"identifier"`
+	IPAddress      string     `db:"ip_address" json:"ip_address"`
+	FailedAttempts int        `db:"failed_attempts" json:"failed_attempts"`
+	FirstFailedAt  time.Time  `db:"first_failed_at" json:"first_failed_at"`
+	LastFailedAt   time.Time  `db:"last_failed_at" json:"last_failed_at"`
+	BlockedUntil   *time.Time `db:"blocked_until" json:"blocked_until"`
+	CreatedAt      time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt      time.Time  `db:"updated_at" json:"updated_at"`
+}
+
+// TableName returns the database table name for login attempt records.
+func (*LoginAttempt) TableName() string {
+	return "auth_login_attempts"
+}
+
+// attemptsByScopeIdentifierIP loads one login attempt tracker.
+func (s *Service) attemptsByScopeIdentifierIP(ctx context.Context, scope, identifier, ipAddress string) (*LoginAttempt, error) {
+	conn := s.db.Query[LoginAttempt]()
+	attempt, err := conn.
+		Filter(
+			LoginAttempts().Scope.Eq(scope),
+			LoginAttempts().Identifier.Eq(identifier),
+			LoginAttempts().IPAddress.Eq(ipAddress),
+		).
+		First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &attempt, nil
+}
+
+// attemptsSave inserts or updates a login attempt tracker row.
+func (s *Service) attemptsSave(ctx context.Context, attempt *LoginAttempt) error {
+	now := time.Now().UTC()
+	if attempt.CreatedAt.IsZero() {
+		attempt.CreatedAt = now
+	}
+	attempt.UpdatedAt = now
+	return s.db.Query[LoginAttempt]().Save(ctx, attempt)
+}
+
+// attemptsDeleteByScopeIdentifierIP removes one login attempt tracker row.
+func (s *Service) attemptsDeleteByScopeIdentifierIP(ctx context.Context, scope, identifier, ipAddress string) error {
+	conn := s.db.Query[LoginAttempt]()
+	_, err := conn.Filter(
+		LoginAttempts().Scope.Eq(scope),
+		LoginAttempts().Identifier.Eq(identifier),
+		LoginAttempts().IPAddress.Eq(ipAddress),
+	).Delete(ctx)
+	return err
+}

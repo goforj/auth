@@ -1,0 +1,553 @@
+package authapp
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/goforj/auth/authweb"
+	"goforj.dev/validation"
+	"goforj.dev/validation/input"
+	"goforj.dev/web"
+)
+
+// Controller serves the generated auth HTTP endpoints.
+type Controller struct {
+	auth *Service
+}
+
+// NewController creates the generated auth HTTP controller.
+func NewController(auth *Service) *Controller {
+	return &Controller{auth: auth}
+}
+
+// Routes returns the generated auth routes.
+func (c *Controller) Routes() []web.Route {
+	routes := []web.Route{
+		web.NewRoute(http.MethodPost, "/auth/login", c.Login),
+		web.NewRoute(http.MethodPost, "/auth/register", c.Register),
+		web.NewRoute(http.MethodPost, "/auth/email-verification/request", c.RequestEmailVerification, c.auth.RequireAuth),
+		web.NewRoute(http.MethodPost, "/auth/email-verification/confirm", c.VerifyEmail),
+		web.NewRoute(http.MethodPost, "/auth/password-reset/request", c.RequestPasswordReset),
+		web.NewRoute(http.MethodPost, "/auth/password-reset/confirm", c.ResetPassword),
+		web.NewRoute(http.MethodPost, "/auth/change-password", c.ChangePassword, c.auth.RequireAuth),
+		web.NewRoute(http.MethodPost, "/auth/profile", c.UpdateProfile, c.auth.RequireAuth),
+		web.NewRoute(http.MethodPost, "/auth/logout", c.Logout),
+		web.NewRoute(http.MethodPost, "/auth/logout-all", c.LogoutAll, c.auth.RequireAuth),
+		web.NewRoute(http.MethodPost, "/auth/refresh", c.Refresh),
+		web.NewRoute(http.MethodGet, "/auth/me", c.Me, c.auth.RequireAuth),
+		web.NewRoute(http.MethodGet, "/auth/sessions", c.Sessions, c.auth.RequireAuth),
+		web.NewRoute(http.MethodPost, "/auth/sessions/:id/revoke", c.RevokeSession, c.auth.RequireAuth),
+	}
+	if c.auth.providers.providers != nil {
+		routes = append(routes,
+			web.NewRoute(http.MethodGet, "/auth/oauth/:provider/start", c.StartOAuth),
+			web.NewRoute(http.MethodGet, "/auth/oauth/:provider/callback", c.CompleteOAuth),
+			web.NewRoute(http.MethodPost, "/auth/oauth/:provider/callback", c.CompleteOAuth),
+			web.NewRoute(http.MethodGet, "/auth/oauth/:provider/link/start", c.StartOAuthLink, c.auth.RequireAuth),
+		)
+	}
+	return routes
+}
+
+// StartOAuth redirects the browser to the requested OAuth provider.
+func (c *Controller) StartOAuth(r web.Context) error {
+	authorizationURL, err := c.auth.BeginOAuthLogin(r, r.Param("provider"))
+	if err != nil {
+		if errors.Is(err, ErrProviderDisabled) {
+			return r.JSON(http.StatusNotFound, map[string]any{"ok": false, "error": "provider unavailable"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.Redirect(http.StatusFound, authorizationURL)
+}
+
+// StartOAuthLink redirects the browser to the requested OAuth provider for account linking.
+func (c *Controller) StartOAuthLink(r web.Context) error {
+	authorizationURL, err := c.auth.BeginOAuthLink(r, r.Param("provider"))
+	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		}
+		if errors.Is(err, ErrProviderDisabled) {
+			return r.JSON(http.StatusNotFound, map[string]any{"ok": false, "error": "provider unavailable"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.Redirect(http.StatusFound, authorizationURL)
+}
+
+// CompleteOAuth completes an OAuth callback, sets session cookies, and redirects.
+func (c *Controller) CompleteOAuth(r web.Context) error {
+	code := strings.TrimSpace(r.Query("code"))
+	state := strings.TrimSpace(r.Query("state"))
+	if code == "" || state == "" {
+		_ = r.Request().ParseForm()
+		code = strings.TrimSpace(r.Request().FormValue("code"))
+		state = strings.TrimSpace(r.Request().FormValue("state"))
+	}
+	if code == "" || state == "" {
+		return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": "code and state are required"})
+	}
+	if r.Request().Method == http.MethodPost {
+		handled, err := authweb.ContinueOAuthFormPost(r.ResponseWriter(), r.Request(), r.Request().URL.Path, state, code)
+		if handled || err != nil {
+			return err
+		}
+	}
+	result, err := c.auth.CompleteOAuthCallback(r, r.Param("provider"), state, code)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidOAuthState):
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid oauth state"})
+		case errors.Is(err, ErrIdentityLinkRequired):
+			return r.JSON(http.StatusConflict, map[string]any{"ok": false, "error": "identity link required"})
+		case errors.Is(err, ErrProviderDisabled):
+			return r.JSON(http.StatusNotFound, map[string]any{"ok": false, "error": "provider unavailable"})
+		default:
+			return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+		}
+	}
+	if !result.Linked {
+		c.auth.SetSessionCookies(r, result.Tokens)
+	}
+	return r.Redirect(http.StatusSeeOther, sanitizeOAuthRedirectTarget(result.RedirectTo))
+}
+
+// authJSON selects the JSON validator without changing how the HTTP adapter binds other media types.
+func authJSON(r web.Context) bool {
+	media, _, _ := strings.Cut(r.Header("Content-Type"), ";")
+	return r.Request().ContentLength != 0 && strings.EqualFold(strings.TrimSpace(media), "application/json")
+}
+
+// bindOtherAuthInput preserves the adapter's existing form and XML support under the same field rules.
+func bindOtherAuthInput[T any](r web.Context, spec *input.Validator[T]) (*T, error) {
+	var payload T
+	if err := r.Bind(&payload); err != nil {
+		return nil, err
+	}
+	if err := spec.Validate(r.Context(), &payload); err != nil {
+		return nil, err
+	}
+	return &payload, nil
+}
+
+// authInputError preserves the auth clients' 400 responses without exposing submitted credentials.
+func authInputError(r web.Context, err error, required string) error {
+	message := "invalid payload"
+	var fields *validation.Errors
+	if errors.As(err, &fields) {
+		message = required
+	}
+	return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": message})
+}
+
+// registerRequest limits Register to client-supplied fields.
+type registerRequest struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+	Password    string `json:"password"`
+	Remember    bool   `json:"remember"`
+}
+
+// registerRules defines the writable fields for Register.
+var registerRules = input.Define(func(p *registerRequest, r *input.Rules) {
+	r.Field(&p.Username).Optional()
+	r.Field(&p.DisplayName).NotBlank()
+	r.Field(&p.Email).NotBlank()
+	r.Field(&p.Password).Required()
+	r.Field(&p.Remember).Optional()
+})
+
+// Register creates a local user account and starts an auth session.
+func (c *Controller) Register(r web.Context) error {
+	var payload *registerRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, registerRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, registerRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "display_name, email, and password are required")
+	}
+	payload.Username = strings.TrimSpace(payload.Username)
+	payload.DisplayName = strings.TrimSpace(payload.DisplayName)
+	payload.Email = strings.TrimSpace(payload.Email)
+	result, err := c.auth.Register(r.Context(), RegisterInput{
+		Username:    payload.Username,
+		DisplayName: payload.DisplayName,
+		Email:       payload.Email,
+		Password:    payload.Password,
+		Remember:    payload.Remember,
+		UserAgent:   r.Request().UserAgent(),
+		IPAddress:   r.RealIP(),
+	})
+	if err != nil {
+		if errors.Is(err, ErrUsernameTaken) {
+			return r.JSON(http.StatusConflict, map[string]any{"ok": false, "error": "username already in use"})
+		}
+		if errors.Is(err, ErrEmailTaken) {
+			return r.JSON(http.StatusConflict, map[string]any{"ok": false, "error": "email already in use"})
+		}
+		if errors.Is(err, ErrWeakPassword) {
+			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		}
+		if errors.Is(err, ErrInvalidCredentials) {
+			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": "display_name, email, and password are required"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	if result.Tokens != nil {
+		c.auth.SetSessionCookies(r, *result.Tokens)
+	}
+	body := map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(result.User),
+	}
+	if result.RequiresEmailVerification {
+		body["requires_email_verification"] = true
+		if result.VerificationToken != "" {
+			body["verification_token"] = result.VerificationToken
+		}
+	}
+	return r.JSON(http.StatusOK, body)
+}
+
+// RequestEmailVerification creates a verification grant for the authenticated user.
+func (c *Controller) RequestEmailVerification(r web.Context) error {
+	verificationToken, err := c.auth.RequestEmailVerification(r)
+	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	body := map[string]any{"ok": true}
+	if verificationToken != "" {
+		body["verification_token"] = verificationToken
+	}
+	return r.JSON(http.StatusOK, body)
+}
+
+// verifyEmailRequest limits VerifyEmail to client-supplied fields.
+type verifyEmailRequest struct {
+	Token string `json:"token"`
+}
+
+// verifyEmailRules defines the writable fields for VerifyEmail.
+var verifyEmailRules = input.Define(func(p *verifyEmailRequest, r *input.Rules) {
+	r.Field(&p.Token).NotBlank()
+})
+
+// VerifyEmail redeems an email verification grant and marks the user as verified.
+func (c *Controller) VerifyEmail(r web.Context) error {
+	var payload *verifyEmailRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, verifyEmailRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, verifyEmailRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "token is required")
+	}
+	user, err := c.auth.VerifyEmail(r.Context(), payload.Token)
+	if err != nil {
+		if errors.Is(err, ErrInvalidEmailVerificationToken) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid email verification token"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(user),
+	})
+}
+
+// passwordResetLinkRequest limits RequestPasswordReset to client-supplied fields.
+type passwordResetLinkRequest struct {
+	Login string `json:"login"`
+}
+
+// passwordResetLinkRules defines the writable fields for RequestPasswordReset.
+var passwordResetLinkRules = input.Define(func(p *passwordResetLinkRequest, r *input.Rules) {
+	r.Field(&p.Login).NotBlank()
+})
+
+// RequestPasswordReset creates a password reset grant without leaking account existence.
+func (c *Controller) RequestPasswordReset(r web.Context) error {
+	var payload *passwordResetLinkRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, passwordResetLinkRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, passwordResetLinkRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "login is required")
+	}
+	login := strings.TrimSpace(payload.Login)
+	resetToken, err := c.auth.RequestPasswordReset(r.Context(), login, r.Request().UserAgent(), r.RealIP())
+	if err != nil {
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	body := map[string]any{"ok": true}
+	if resetToken != "" {
+		body["reset_token"] = resetToken
+	}
+	return r.JSON(http.StatusOK, body)
+}
+
+// resetPasswordRequest limits ResetPassword to client-supplied fields.
+type resetPasswordRequest struct {
+	Token       string `json:"token"`
+	NewPassword string `json:"new_password"`
+}
+
+// resetPasswordRules defines the writable fields for ResetPassword.
+var resetPasswordRules = input.Define(func(p *resetPasswordRequest, r *input.Rules) {
+	r.Field(&p.Token).NotBlank()
+	r.Field(&p.NewPassword).Required()
+})
+
+// ResetPassword redeems a password reset grant and replaces the local password.
+func (c *Controller) ResetPassword(r web.Context) error {
+	var payload *resetPasswordRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, resetPasswordRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, resetPasswordRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "token and new_password are required")
+	}
+	if err := c.auth.ResetPassword(r.Context(), payload.Token, payload.NewPassword); err != nil {
+		if errors.Is(err, ErrInvalidPasswordResetToken) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid password reset token"})
+		}
+		if errors.Is(err, ErrWeakPassword) {
+			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	c.auth.ClearSessionCookies(r)
+	return r.JSON(http.StatusOK, map[string]any{"ok": true})
+}
+
+// changePasswordRequest limits ChangePassword to client-supplied fields.
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// changePasswordRules defines the writable fields for ChangePassword.
+var changePasswordRules = input.Define(func(p *changePasswordRequest, r *input.Rules) {
+	r.Field(&p.CurrentPassword).Required()
+	r.Field(&p.NewPassword).Required()
+})
+
+// ChangePassword updates the authenticated user's password and revokes other sessions.
+func (c *Controller) ChangePassword(r web.Context) error {
+	var payload *changePasswordRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, changePasswordRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, changePasswordRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "current_password and new_password are required")
+	}
+	user, err := c.auth.ChangePassword(r, payload.CurrentPassword, payload.NewPassword)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid credentials"})
+		}
+		if errors.Is(err, ErrUnauthorized) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		}
+		if errors.Is(err, ErrWeakPassword) {
+			return r.JSON(http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(user),
+	})
+}
+
+// updateProfileRequest limits UpdateProfile to client-supplied fields.
+type updateProfileRequest struct {
+	DisplayName string `json:"display_name"`
+	Email       string `json:"email"`
+}
+
+// updateProfileRules defines the writable fields for UpdateProfile.
+var updateProfileRules = input.Define(func(p *updateProfileRequest, r *input.Rules) {
+	r.Field(&p.DisplayName).NotBlank()
+	r.Field(&p.Email).NotBlank()
+})
+
+// UpdateProfile updates the authenticated user's profile fields.
+func (c *Controller) UpdateProfile(r web.Context) error {
+	var payload *updateProfileRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, updateProfileRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, updateProfileRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "display_name and email are required")
+	}
+	payload.DisplayName = strings.TrimSpace(payload.DisplayName)
+	payload.Email = strings.TrimSpace(payload.Email)
+	user, err := c.auth.UpdateProfile(r, payload.DisplayName, payload.Email)
+	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		}
+		if errors.Is(err, ErrEmailTaken) {
+			return r.JSON(http.StatusConflict, map[string]any{"ok": false, "error": "email already in use"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(user),
+	})
+}
+
+// loginRequest limits Login to client-supplied fields.
+type loginRequest struct {
+	Login    string `json:"login"`
+	Password string `json:"password"`
+	Remember bool   `json:"remember"`
+}
+
+// loginRules defines the writable fields for Login.
+var loginRules = input.Define(func(p *loginRequest, r *input.Rules) {
+	r.Field(&p.Login).NotBlank()
+	r.Field(&p.Password).Required()
+	r.Field(&p.Remember).Optional()
+})
+
+// Login authenticates local credentials and sets auth cookies.
+func (c *Controller) Login(r web.Context) error {
+	var payload *loginRequest
+	var err error
+	if authJSON(r) {
+		payload, err = web.BindValid(r, loginRules)
+	} else {
+		payload, err = bindOtherAuthInput(r, loginRules)
+	}
+	if err != nil {
+		return authInputError(r, err, "login and password are required")
+	}
+	login := strings.TrimSpace(payload.Login)
+	password := payload.Password
+	user, tokens, err := c.auth.Authenticate(r.Context(), AuthenticateInput{
+		Login:     login,
+		Password:  password,
+		Remember:  payload.Remember,
+		UserAgent: r.Request().UserAgent(),
+		IPAddress: r.RealIP(),
+	})
+	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			c.auth.ClearSessionCookies(r)
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid credentials"})
+		}
+		if errors.Is(err, ErrRateLimited) {
+			return r.JSON(http.StatusTooManyRequests, map[string]any{"ok": false, "error": "rate limited"})
+		}
+		if errors.Is(err, ErrAccountLocked) {
+			return r.JSON(http.StatusLocked, map[string]any{"ok": false, "error": "account locked"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	c.auth.SetSessionCookies(r, tokens)
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(user),
+	})
+}
+
+// Refresh rotates the refresh-backed session and reissues auth cookies.
+func (c *Controller) Refresh(r web.Context) error {
+	user, _, err := c.auth.RefreshSession(r)
+	if err != nil {
+		// A failed refresh should not proactively clear browser cookies.
+		// Concurrent stale refresh attempts can legitimately fail after a
+		// separate request has already rotated the refresh token. Clearing
+		// cookies here would let one losing refresh race wipe an otherwise
+		// still-valid browser session.
+		return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(user),
+	})
+}
+
+// Logout revokes the current session when present and clears auth cookies.
+func (c *Controller) Logout(r web.Context) error {
+	if err := c.auth.Logout(r); err != nil {
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{"ok": true})
+}
+
+// LogoutAll revokes every active session for the authenticated user.
+func (c *Controller) LogoutAll(r web.Context) error {
+	if err := c.auth.LogoutAll(r); err != nil {
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{"ok": true})
+}
+
+// Me returns the authenticated current user payload.
+func (c *Controller) Me(r web.Context) error {
+	user := CurrentUser(r)
+	if user == nil {
+		return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+	}
+	if profile := c.auth.options.Profile; profile != nil {
+		return profile(r, sanitizeUser(user))
+	}
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":   true,
+		"user": sanitizeUser(user),
+	})
+}
+
+// Sessions returns the authenticated user's active sessions.
+func (c *Controller) Sessions(r web.Context) error {
+	sessions, err := c.auth.Sessions(r)
+	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{
+		"ok":       true,
+		"sessions": sessions,
+	})
+}
+
+// RevokeSession revokes one active session owned by the authenticated user.
+func (c *Controller) RevokeSession(r web.Context) error {
+	_, err := c.auth.RevokeSession(r, r.Param("id"))
+	if err != nil {
+		if errors.Is(err, ErrUnauthorized) {
+			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		}
+		return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
+	}
+	return r.JSON(http.StatusOK, map[string]any{"ok": true})
+}

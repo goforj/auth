@@ -4,6 +4,7 @@ published session/gormsession
 published session/ormsession
 published authgorm
 published ormauth
+published authapp
 published authsql
 published oauthflow/oauthsql
 tooling examples

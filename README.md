@@ -24,6 +24,8 @@ Keep your account model, migrations, and signup rules. Auth handles password che
 
 ### GoForj ORM
 
+For the complete GoForj HTTP and CLI integration, see [application auth](authapp).
+
 Pass your App's existing `orm.DB` and its dialect to the [native store](integration/nativeorm/README.md). Check the [required schema](integration/nativeorm/README.md#prepare-the-schema) before using the store with an existing App.
 
 ```go

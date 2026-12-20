@@ -1,0 +1,173 @@
+package authapp
+
+import (
+	"context"
+	"errors"
+	"net/mail"
+	"strings"
+
+	"goforj.dev/command"
+	"goforj.dev/console"
+	"goforj.dev/terminalinput"
+)
+
+// CreateUserCmd creates a local user from arguments or interactive input.
+type CreateUserCmd struct {
+	authService *Service
+
+	Login       string
+	Username    string
+	Email       string
+	Password    string
+	DisplayName string
+	Active      bool
+}
+
+// Define declares CLI metadata for this command.
+func (c *CreateUserCmd) Define(cmd *command.Command) {
+	cmd.Name("auth:create-user").Summary("Create a local auth user")
+	cmd.Arg(&c.Login).Name("username").Optional().Help("Username for the new user")
+	cmd.Flag(&c.Username).Help("Username instead of the positional argument")
+	cmd.Flag(&c.Email).Help("Email for the new user")
+	cmd.Flag(&c.Password).Sensitive().Help("Password for automation. Omit to enter it privately.")
+	cmd.Flag(&c.DisplayName).Help("Display name for the new user").Default("")
+	cmd.Flag(&c.Active).Help("Whether the new user is active").Default(true)
+}
+
+// NewCreateUserCmd creates a new CreateUserCmd.
+func NewCreateUserCmd(authService *Service) *CreateUserCmd {
+	return &CreateUserCmd{authService: authService}
+}
+
+// Run keeps account creation behind complete and confirmed input.
+func (c *CreateUserCmd) Run(ctx context.Context) error {
+	terminal := console.Default()
+	cleanupTerminal := func() error { return nil }
+	if c.needsPrompt() && terminal.IsInteractive() {
+		var err error
+		terminal, cleanupTerminal, err = terminalinput.WithContext(ctx, terminal)
+		if err != nil {
+			return err
+		}
+	}
+	form, err := c.userForm(ctx, terminal)
+	cleanupErr := cleanupTerminal()
+	if err != nil {
+		return errors.Join(err, cleanupErr)
+	}
+	if cleanupErr != nil {
+		return cleanupErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	user, err := c.authService.CreateUser(ctx, form.username, form.email, form.password, c.DisplayName, c.Active)
+	if err != nil {
+		return err
+	}
+	console.Successf("created auth user %s", user.Username)
+	return nil
+}
+
+// needsPrompt reports whether account creation has any field to collect interactively.
+func (c *CreateUserCmd) needsPrompt() bool {
+	username := strings.TrimSpace(c.Username)
+	if username == "" {
+		username = strings.TrimSpace(c.Login)
+	}
+	return username == "" || strings.TrimSpace(c.Email) == "" || c.Password == ""
+}
+
+type createUserForm struct {
+	username, email, password string
+}
+
+// userForm asks only for omitted fields so automation can supply all three values without a terminal.
+func (c *CreateUserCmd) userForm(ctx context.Context, terminal *console.Console) (createUserForm, error) {
+	f := createUserForm{username: strings.TrimSpace(c.Username), email: strings.TrimSpace(c.Email), password: c.Password}
+	if login := strings.TrimSpace(c.Login); login != "" {
+		if f.username != "" {
+			return f, errors.New("provide the username either as an argument or with --username")
+		}
+		f.username = login
+	}
+	if f.username != "" && f.email != "" && f.password != "" {
+		return f, nil
+	}
+	if !terminal.IsInteractive() {
+		return f, errors.New("non-interactive user creation requires a username, --email and --password")
+	}
+	if err := ctx.Err(); err != nil {
+		return f, err
+	}
+	var err error
+	if f.username == "" {
+		f.username, err = terminal.AskRequired("Username")
+		if err != nil {
+			if ctx.Err() != nil {
+				return f, ctx.Err()
+			}
+			return f, err
+		}
+	}
+	if f.email == "" {
+		if err := ctx.Err(); err != nil {
+			return f, err
+		}
+		f.email, err = terminal.AskRequired("Email", func(value string) error {
+			address, err := mail.ParseAddress(value)
+			if err != nil || address.Address != value {
+				return errors.New("Enter an email address.")
+			}
+			return nil
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return f, ctx.Err()
+			}
+			return f, err
+		}
+	}
+	if f.password == "" {
+		f.password, err = c.confirmPassword(ctx, terminal)
+	}
+	return f, err
+}
+
+// confirmPassword keeps secrets out of ordinary line prompts and discards both entries on mismatch.
+func (c *CreateUserCmd) confirmPassword(ctx context.Context, terminal *console.Console) (string, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		password, err := terminal.AskSecret("Password")
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", err
+		}
+		if strings.TrimSpace(password) == "" {
+			terminal.Warn("Password is required.")
+			continue
+		}
+		if err := c.authService.passwordPolicy().Validate(password); err != nil {
+			terminal.Warn(err.Error())
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		confirm, err := terminal.AskSecret("Confirm password")
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", err
+		}
+		if password == confirm {
+			return password, nil
+		}
+		terminal.Warn("Passwords do not match. Try again.")
+	}
+}

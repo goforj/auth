@@ -1,0 +1,56 @@
+package authapp
+
+import (
+	"context"
+	"time"
+)
+
+// OAuthStateToken stores one in-flight OAuth state for login or account linking.
+//
+//orm:columns
+type OAuthStateToken struct {
+	ID           int64      `db:"id" json:"id"`
+	Provider     string     `db:"provider" json:"provider"`
+	State        string     `db:"state" json:"state"`
+	CodeVerifier string     `db:"code_verifier" json:"-"`
+	Nonce        string     `db:"nonce" json:"-"`
+	LinkUserID   *int64     `db:"link_user_id" json:"link_user_id"`
+	RedirectTo   string     `db:"redirect_to" json:"redirect_to"`
+	ExpiresAt    time.Time  `db:"expires_at" json:"expires_at"`
+	UsedAt       *time.Time `db:"used_at" json:"used_at"`
+	CreatedAt    time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt    time.Time  `db:"updated_at" json:"updated_at"`
+	User         *User      `json:"-"`
+}
+
+// TableName returns the database table name for OAuth state rows.
+func (*OAuthStateToken) TableName() string {
+	return "auth_oauth_states"
+}
+
+// oauthStatesSave inserts or updates an OAuth state row.
+func (s *Service) oauthStatesSave(ctx context.Context, state *OAuthStateToken) error {
+	now := time.Now().UTC()
+	if state.CreatedAt.IsZero() {
+		state.CreatedAt = now
+	}
+	state.UpdatedAt = now
+	return s.db.Query[OAuthStateToken]().Save(ctx, state)
+}
+
+// oauthStatesActiveByProviderState loads one unused, unexpired OAuth state row.
+func (s *Service) oauthStatesActiveByProviderState(ctx context.Context, provider, state string, now time.Time) (*OAuthStateToken, error) {
+	conn := s.db.Query[OAuthStateToken]()
+	row, err := conn.
+		Filter(
+			OAuthStateTokens().Provider.Eq(provider),
+			OAuthStateTokens().State.Eq(state),
+			OAuthStateTokens().UsedAt.IsNull(),
+			OAuthStateTokens().ExpiresAt.Gt(now.UTC()),
+		).
+		First(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
