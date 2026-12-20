@@ -24,7 +24,7 @@ import (
 	"goforj.dev/cache"
 	"goforj.dev/env/v3"
 	"goforj.dev/orm"
-	"goforj.dev/sqlite"
+	_ "modernc.org/sqlite"
 	"goforj.dev/web"
 	"goforj.dev/web/webtest"
 )
@@ -3826,7 +3826,7 @@ func testService(t *testing.T, migrate bool) *Service {
 	t.Setenv("AUTH_COOKIE_SECURE", "false")
 	t.Setenv("API_JWT_SECRET_KEY", rand.Text())
 	t.Setenv("APP_URL", "https://app.example")
-	pool, err := sql.Open(sqlite.DriverName, filepath.Join(t.TempDir(), "auth.db")+"?_pragma=busy_timeout(10000)")
+	pool, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "auth.db")+"?_pragma=busy_timeout(10000)")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,11 +35,12 @@ cat >native.go <<'GO'
 package upgrade
 
 import (
+    "github.com/goforj/auth/authapp"
     "github.com/goforj/auth/ormauth"
     "github.com/goforj/auth/session/ormsession"
 )
 
-var _, _ = ormsession.New, ormauth.New
+var _, _, _ = ormsession.New, ormauth.New, authapp.NewService
 GO
 go mod tidy
 go build -mod=readonly .

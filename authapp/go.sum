@@ -22,6 +22,8 @@ github.com/goforj/auth/session/ormsession v0.0.0-20261220070224-f9a6d6803e32 h1:
 github.com/goforj/auth/session/ormsession v0.0.0-20261220070224-f9a6d6803e32/go.mod h1:c55eiZ/wD1XY4dFR/BO1skiDr0C3c/3KYuUrTweqy0U=
 github.com/golang-jwt/jwt/v5 v5.4.0 h1:jJN4zDEjOuLrf58D7fEGYMrWDiGczMt+IavHmCc8lvM=
 github.com/golang-jwt/jwt/v5 v5.4.0/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
+github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
+github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50/go.mod h1:yUo1AMMpsPIDFGuwDK8nLcf8+vvAd5l2O6JDZ6hpwrM=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
 github.com/gorilla/mux v1.8.1 h1:TuBL49tXwgrFYWhqrNgrUNEY92u81SPhu7sTdzQEiWY=
@@ -78,8 +80,6 @@ goforj.dev/mail v0.4.1 h1:s3TDvTFSkE/34cZ/ATKIIeX+P9Nxv31d8xrtsqvdcZU=
 goforj.dev/mail v0.4.1/go.mod h1:ChWpR0e9SBlS0cyHn1eGHpodcLzj0Aum/Is8EUD4Kzk=
 goforj.dev/orm v0.4.1 h1:anOnMzwSMxKKsNb7u7oPFGlAxlMIh2AJ7RG3+W16yb4=
 goforj.dev/orm v0.4.1/go.mod h1:Ire7+ajMZqfXZKgS9eCxwHH76m58l+jFRhQ81YYaBbg=
-goforj.dev/sqlite v1.0.0 h1:Fk/j0lG9JOQGUHvPYOhXHLgVbzMBev4Es3WJw83a1fI=
-goforj.dev/sqlite v1.0.0/go.mod h1:7sULyVJTEblYfUl2gbdJdH5YR71ecl95PN3Bxpd0kOc=
 goforj.dev/str/v3 v3.1.0 h1:1WnA+WZhfwjd8Z/Y75nZ6uNdyIpQj5FZZO3uOW4tRqI=
 goforj.dev/str/v3 v3.1.0/go.mod h1:hTKk+Xs+tWWUvzBP44bAgH/f/o3792JoswmuTPBt+TQ=
 goforj.dev/validation v0.5.0 h1:qnqT1VWzwq9xs4D7v3Ck2R7k68jPrzFjHgnn3hu+e+M=

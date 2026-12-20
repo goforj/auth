@@ -14,11 +14,11 @@ require (
 	goforj.dev/env/v3 v3.0.0
 	goforj.dev/mail v0.4.1
 	goforj.dev/orm v0.4.1
-	goforj.dev/sqlite v1.0.0
 	goforj.dev/str/v3 v3.1.0
 	goforj.dev/validation v0.5.0
 	goforj.dev/web v0.13.0
 	golang.org/x/crypto v0.61.0
+	modernc.org/sqlite v1.63.0
 )
 
 require (
@@ -53,5 +53,4 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.63.0 // indirect
 )
