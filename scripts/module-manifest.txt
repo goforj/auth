@@ -3,9 +3,11 @@ published .
 published session/gormsession
 published session/ormsession
 published authgorm
+published authorm
 published authsql
 published oauthflow/oauthsql
 tooling examples
 tooling examples/goforj-web
 tooling integration/rawlogin
+tooling integration/nativeorm
 tooling integration/sqlsessions

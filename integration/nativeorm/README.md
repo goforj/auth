@@ -1,0 +1,63 @@
+# Use auth with GoForj ORM
+
+Use Go 1.27 or later for the [native driver](../../authorm). It uses GoForj ORM v0.4.1 and the existing [native session store](../../session/ormsession). Your App owns its database, signing key and migrations.
+
+## Prepare the schema
+
+Compare the [SQLite test schema](schema.sql) with your tables before connecting the store. The driver expects the stock table names and integer user IDs. It never runs migrations.
+
+For a GoForj v0.57.0 App with the stock SQLite auth tables, review these inputs and add the missing changes to Project migrations in order.
+
+1. [Bind recovery and verification grants](../../authgorm/migrations/000001_grant_bindings.sqlite.sql). Read the [rollout notes](../../authgorm/migrations/README.md) first. This step retires outstanding grants without the required bindings.
+2. [Add browser session fields](../../authgorm/migrations/000004_browser_sessions.sqlite.sql).
+3. [Add session lifetime fields](../../authgorm/migrations/000005_session_lifetime.sqlite.sql).
+
+Provider sign-in also requires the identity and OAuth state tables and [state bindings](../../authgorm/migrations/000002_oauth_bindings.sqlite.sql). For server databases, use the [inputs for your dialect](../../authgorm/migrations). The SQL files live alongside the GORM driver for historical reasons. The native driver imports no GORM packages.
+
+## Use the App's database
+
+Pass the injected `orm.DB` and the dialect used to open it. The dialect controls row locking. The store reads from the writer and retains your ORM policies. Supply an existing `session.AccessTokens` signer to `auth.NewBrowser`.
+
+```go
+store := authorm.New(db, orm.SQLite)
+browser := auth.NewBrowser(store, signer)
+```
+
+Use the store from a trusted registration service after applying the App's signup rules. Here `input` is an `auth.LocalCredentials` value and `policy` is the App's password policy.
+
+```go
+id, err := store.CreateLocal(ctx, policy, input)
+if err != nil {
+	return err
+}
+sessions, err := store.Sessions().ActiveForAccount(ctx, id, time.Now())
+```
+
+Enrollment creates the account. [Sign in](browser_test.go) before expecting an active session. The [HTTP example](app/auth.go) permits HTTP cookies for its loopback test only. Use the secure cookie defaults in deployed Apps.
+
+To include enrollment in an App transaction, call `authorm.New(tx, orm.SQLite)` inside the transaction callback. Use the innermost handle for each operation. Wait for the outer commit before sending mail or writing cookies. The [transaction test](transaction_test.go) checks that an outer rollback removes the new account.
+
+## Add a required account field
+
+The [organization example](internal/users/user.go) sets a required column for both local and provider accounts. Its callback receives the transaction and prepared account fields.
+
+```go
+store := authorm.New(db, orm.SQLite).
+	WithCreateAccount(users.CreateAccount)
+```
+
+[Custom account tests](custom_test.go) cover rollback and eligibility rules. Use `store.Grants()` for [recovery and verification](recovery_test.go) and pass the store to `oauthflow.New` for [provider sign-in](oauth_test.go).
+
+## Run the examples
+
+From the repository root, run the SQLite tests and check the generated queries and dependency graph.
+
+```sh
+./integration/nativeorm/verify.sh
+```
+
+With Docker running, test the same workflows against disposable MySQL 8.4 and PostgreSQL 16 databases.
+
+```sh
+python3 integration/nativeorm/servers.py
+```

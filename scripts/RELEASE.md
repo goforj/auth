@@ -4,7 +4,7 @@ The [manifest](module-manifest.txt) lists the modules that ship together. The ex
 
 ## Before the first release
 
-The driver manifests pin the first split commit, `95e9d66b67d7`. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
+The driver manifests pin `979d9ed5d991`, which includes the native session driver. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
 
 ## Prepare a release
 
@@ -19,7 +19,8 @@ The driver manifests pin the first split commit, `95e9d66b67d7`. Preserve that c
 | `session/gormsession` | `session/gormsession/vX.Y.Z` |
 | `session/ormsession` | `session/ormsession/vX.Y.Z` |
 | `authsql` | `authsql/vX.Y.Z` |
+| `authorm` | `authorm/vX.Y.Z` |
 | `authgorm` | `authgorm/vX.Y.Z` |
 | `oauthflow/oauthsql` | `oauthflow/oauthsql/vX.Y.Z` |
 
-After publication, run `./scripts/check-driver-upgrade.sh vX.Y.Z` with the released version. It upgrades a single-module consumer and builds a fresh consumer for each driver with workspaces disabled. Verify all six tags before recommending the version to Projects.
+After publication, run `./scripts/check-driver-upgrade.sh vX.Y.Z` with the released version. It upgrades a single-module consumer and builds a fresh consumer for each driver with workspaces disabled. Verify all seven tags before recommending the version to Projects.
