@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/oauth"
 	"github.com/goforj/auth/oauthflow"
+	"github.com/goforj/auth/ormauth"
 	"github.com/goforj/auth/session"
 )
 
@@ -127,7 +127,7 @@ func TestProviderLifecycle(t *testing.T) {
 	if _, err := browser.Authenticate(ctx, win.pair.AccessToken, "", session.Client{}); err != nil {
 		t.Fatal(err)
 	}
-	native := store.Browser(key, authorm.BrowserPolicy{WriteInterval: time.Minute})
+	native := store.Browser(key, ormauth.BrowserPolicy{WriteInterval: time.Minute})
 	renewed, err := native.Refresh(ctx, win.pair.RefreshToken, session.Client{})
 	if err != nil || renewed.IssuedTokens() == nil || renewed.AccountID != win.r.AccountID {
 		t.Fatalf("provider session renewal got %v", err)

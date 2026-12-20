@@ -20,7 +20,7 @@ with sqlite3.connect(os.environ["ORM_DATABASE"]) as db:
     db.executescript(Path("integration/nativeorm/schema.sql").read_text())
     db.execute("ALTER TABLE users ADD COLUMN organization_id BIGINT NOT NULL")
 PY
-for dir in authorm/internal/account authorm/internal/records integration/nativeorm/internal/users; do
+for dir in ormauth/internal/account ormauth/internal/records integration/nativeorm/internal/users; do
     (cd "$dir" && "$work/ormgen" sync -native -check -dir .)
 done
 go -C integration/nativeorm test -race -count=1 ./...

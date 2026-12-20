@@ -6,6 +6,10 @@ The [manifest](module-manifest.txt) lists the modules that ship together. The ex
 
 The driver manifests pin `979d9ed5d991`, which includes the native session driver. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
 
+## Native adapter name
+
+The native authentication module is `github.com/goforj/auth/ormauth`, with package name `ormauth`. It replaces the pre-release `authorm` directory. No remote tags or Go module proxy versions for the old module were found during the rename. Update pre-release consumers to the new import path. The session adapter remains `github.com/goforj/auth/session/ormsession`.
+
 ## Prepare a release
 
 1. Choose one semantic version for the core and drivers. Pin sibling requirements to reachable revisions that supply the APIs each driver needs. Use published versions when available. A tag planned for this release cannot satisfy a pre-release consumer check. Keep published manifests free of replacements. The Make targets use [temporary module files](local-modfile.sh) to test the checkout.
@@ -19,7 +23,7 @@ The driver manifests pin `979d9ed5d991`, which includes the native session drive
 | `session/gormsession` | `session/gormsession/vX.Y.Z` |
 | `session/ormsession` | `session/ormsession/vX.Y.Z` |
 | `authsql` | `authsql/vX.Y.Z` |
-| `authorm` | `authorm/vX.Y.Z` |
+| `ormauth` | `ormauth/vX.Y.Z` |
 | `authgorm` | `authgorm/vX.Y.Z` |
 | `oauthflow/oauthsql` | `oauthflow/oauthsql/vX.Y.Z` |
 

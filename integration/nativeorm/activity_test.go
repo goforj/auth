@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/authweb"
+	"github.com/goforj/auth/ormauth"
 	"github.com/goforj/auth/session"
 )
 
-var _ authweb.ProtectedResult[string] = authorm.Activity{}
+var _ authweb.ProtectedResult[string] = ormauth.Activity{}
 
 // TestBrowserActivity checks application callbacks and database coordination across instances.
 func TestBrowserActivity(t *testing.T) {
@@ -36,7 +36,7 @@ func TestBrowserActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var changes atomic.Int32
-	policy := authorm.BrowserPolicy{
+	policy := ormauth.BrowserPolicy{
 		IdleTimeout:   time.Hour,
 		WriteInterval: time.Minute,
 		RotationGrace: time.Minute,
@@ -78,7 +78,7 @@ func TestBrowserActivity(t *testing.T) {
 		t.Fatalf("expected automatic renewal, got %v", err)
 	}
 	results := make(chan error, 2)
-	for _, browser := range []*authorm.Browser{first, second} {
+	for _, browser := range []*ormauth.Browser{first, second} {
 		go func() {
 			_, err := browser.Refresh(ctx, pair.RefreshToken, client)
 			results <- err
@@ -170,7 +170,7 @@ func TestBrowserCommit(t *testing.T) {
 	}
 	failure := errors.New("signer unavailable")
 	callbacks := 0
-	policy := authorm.BrowserPolicy{
+	policy := ormauth.BrowserPolicy{
 		OnChange: func(context.Context, auth.Principal) { callbacks++ },
 	}
 	broken := store.Browser(unavailableSigner{signer, failure}, policy)
@@ -222,7 +222,7 @@ func TestBrowserLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	browser := store.Browser(signer, authorm.BrowserPolicy{})
+	browser := store.Browser(signer, ormauth.BrowserPolicy{})
 	if _, err := browser.Authenticate(ctx, "", "", session.Client{}); !errors.Is(err, auth.ErrBrowserUnauthorized) {
 		t.Fatalf("missing cookies got %v", err)
 	}

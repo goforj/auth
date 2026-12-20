@@ -1,6 +1,6 @@
 # Use auth with GoForj ORM
 
-Use Go 1.27 or later for the [native driver](../../authorm). It uses GoForj ORM v0.4.1 and the existing [native session store](../../session/ormsession). Your App owns its database, signing key and migrations.
+Use Go 1.27 or later for the [native driver](../../ormauth). It uses GoForj ORM v0.4.1 and the existing [native session store](../../session/ormsession). Your App owns its database, signing key and migrations.
 
 ## Prepare the schema
 
@@ -19,8 +19,8 @@ Provider sign-in also requires the identity and OAuth state tables and [state bi
 Pass the injected `orm.DB` and the dialect used to open it. The dialect controls row locking. The store reads from the writer and retains your ORM policies. Pass the App's `session.AccessTokens` signer and the same policy to every instance.
 
 ```go
-store := authorm.New(db, orm.SQLite)
-browser := store.Browser(signer, authorm.BrowserPolicy{
+store := ormauth.New(db, orm.SQLite)
+browser := store.Browser(signer, ormauth.BrowserPolicy{
 	AccessTTL:     15 * time.Minute,
 	IdleTimeout:   2 * time.Hour,
 	WriteInterval: 5 * time.Minute,
@@ -46,7 +46,7 @@ sessions, err := store.Sessions().ActiveForAccount(ctx, id, time.Now())
 
 Enrollment creates the account. [Sign in](browser_test.go) before expecting an active session. The [HTTP example](app/auth.go) permits HTTP cookies for its loopback test only. Use the secure cookie defaults in deployed Apps.
 
-To include enrollment in an App transaction, call `authorm.New(tx, orm.SQLite)` inside the transaction callback. Use the innermost handle for each operation. Wait for the outer commit before sending mail or writing cookies. The [transaction test](transaction_test.go) checks that an outer rollback removes the new account.
+To include enrollment in an App transaction, call `ormauth.New(tx, orm.SQLite)` inside the transaction callback. Use the innermost handle for each operation. Wait for the outer commit before sending mail or writing cookies. The [transaction test](transaction_test.go) checks that an outer rollback removes the new account.
 
 ## Choose the account workflow
 
@@ -75,7 +75,7 @@ if err != nil {
 
 When email verification comes first, use `CreateLocal` and call `grants.RequestEmailVerification` with the returned account ID. Apply the App's sign-in eligibility rule through `WithAccounts`. A verification email alone does not block sign-in.
 
-To evict cached profiles and sessions, pass the App's invalidation function to `store.Grants().OnChange`. It receives an `authorm.GrantChange` after a successful write. The [profile test](profile_test.go) checks that a rollback skips the callback. If the caller owns an outer transaction, queue these changes until the caller commits.
+To evict cached profiles and sessions, pass the App's invalidation function to `store.Grants().OnChange`. It receives an `ormauth.GrantChange` after a successful write. The [profile test](profile_test.go) checks that a rollback skips the callback. If the caller owns an outer transaction, queue these changes until the caller commits.
 
 Run session, reset, verification, and login attempt cleanup from the App's scheduler. Call `CleanupExpiredOAuthStates` only when the App has the provider tables. Session cleanup passes each committed batch of deleted IDs to the optional cache callback.
 
@@ -84,7 +84,7 @@ Run session, reset, verification, and login attempt cleanup from the App's sched
 The [organization example](internal/users/user.go) sets a required column for both local and provider accounts. Its callback receives the transaction and prepared account fields.
 
 ```go
-store := authorm.New(db, orm.SQLite).
+store := ormauth.New(db, orm.SQLite).
 	WithCreateAccount(users.CreateAccount)
 ```
 

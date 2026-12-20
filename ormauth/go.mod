@@ -1,4 +1,4 @@
-module github.com/goforj/auth/authorm
+module github.com/goforj/auth/ormauth
 
 go 1.27.0
 

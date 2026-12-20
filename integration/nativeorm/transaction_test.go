@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
+	"github.com/goforj/auth/ormauth"
 	"goforj.dev/orm"
 )
 
@@ -35,7 +35,7 @@ func TestCallerTransaction(t *testing.T) {
 	}
 	abort := errors.New("rollback enrollment")
 	err := db.Transaction(ctx, func(tx orm.DB) error {
-		store := authorm.New(tx, dialect())
+		store := ormauth.New(tx, dialect())
 		id, err := store.CreateLocal(ctx, auth.PasswordPolicy{}, account)
 		if err != nil {
 			return err
@@ -56,7 +56,7 @@ func TestCallerTransaction(t *testing.T) {
 	if err := pool.QueryRow("SELECT COUNT(*) FROM users WHERE username='nested'").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("rollback left %d accounts: %v", count, err)
 	}
-	store := authorm.New(db, dialect())
+	store := ormauth.New(db, dialect())
 	id, err := store.CreateLocal(ctx, auth.PasswordPolicy{}, account)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestCallerTransaction(t *testing.T) {
 	cfg.Policy = func(context.Context, orm.Route) ([]orm.Constraint, error) {
 		return []orm.Constraint{{Column: "id", Value: id + 1}}, nil
 	}
-	restricted := authorm.New(orm.Open(nil, cfg), dialect())
+	restricted := ormauth.New(orm.Open(nil, cfg), dialect())
 	if _, err := restricted.ByLogin(ctx, account.Username); !errors.Is(err, auth.ErrAccountNotFound) {
 		t.Fatalf("expected policy to exclude account, got %v", err)
 	}
@@ -81,5 +81,5 @@ func TestUnknownDialect(t *testing.T) {
 			t.Fatal("accepted unknown dialect")
 		}
 	}()
-	authorm.New(orm.DB{}, "unknown")
+	ormauth.New(orm.DB{}, "unknown")
 }

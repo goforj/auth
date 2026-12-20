@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/goforj/auth/authorm"
+	"github.com/goforj/auth/ormauth"
 	"goforj.dev/orm"
 )
 
@@ -26,7 +26,7 @@ type User struct {
 func (User) TableName() string { return "users" }
 
 // CreateAccount supplies the organization for both local and provider enrollment.
-func CreateAccount(ctx context.Context, tx orm.DB, a authorm.NewAccount) (int64, error) {
+func CreateAccount(ctx context.Context, tx orm.DB, a ormauth.NewAccount) (int64, error) {
 	user := User{
 		OrganizationID:  7,
 		Username:        a.Username,

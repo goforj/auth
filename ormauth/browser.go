@@ -1,4 +1,4 @@
-package authorm
+package ormauth
 
 import (
 	"context"

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	_ "github.com/go-sql-driver/mysql"
-	"github.com/goforj/auth/authorm"
+	"github.com/goforj/auth/ormauth"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"goforj.dev/orm"
 	"goforj.dev/sqlite"
@@ -56,7 +56,7 @@ func openFixture(t *testing.T) *sql.DB {
 }
 
 // newStore binds the driver to the same native database used by the Project.
-func newStore(pool *sql.DB) *authorm.Store {
+func newStore(pool *sql.DB) *ormauth.Store {
 	db := orm.Open(pool, orm.Config{Dialect: dialect()})
-	return authorm.New(db, dialect())
+	return ormauth.New(db, dialect())
 }

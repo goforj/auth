@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
+	"github.com/goforj/auth/ormauth"
 	"github.com/goforj/auth/session"
 )
 
@@ -23,7 +23,7 @@ func TestRegistrationProfile(t *testing.T) {
 	}
 	failure := errors.New("signing unavailable")
 	in := auth.LocalCredentials{Email: "registration@example.test", Password: rand.Text(), Active: true}
-	policy := authorm.BrowserPolicy{
+	policy := ormauth.BrowserPolicy{
 		Login: auth.LoginPolicy{SessionTTL: time.Hour, RememberTTL: 48 * time.Hour},
 	}
 	passwords := auth.PasswordPolicy{}
@@ -43,8 +43,8 @@ func TestRegistrationProfile(t *testing.T) {
 	if err := store.UpdateProfile(ctx, id, " ", "invalid"); err == nil {
 		t.Fatal("accepted an empty display name")
 	}
-	var changes []authorm.GrantChange
-	grants := store.Grants().OnChange(func(ctx context.Context, c authorm.GrantChange) { changes = append(changes, c) })
+	var changes []ormauth.GrantChange
+	grants := store.Grants().OnChange(func(ctx context.Context, c ormauth.GrantChange) { changes = append(changes, c) })
 	err = grants.WithinGrants(ctx, func(tx auth.GrantTx) error {
 		if err := tx.SetEmail(ctx, id, "rollback@example.test", time.Now().UTC()); err != nil {
 			return err

@@ -1,4 +1,4 @@
-package authorm
+package ormauth
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm/internal/account"
 	"github.com/goforj/auth/internal/owners"
+	"github.com/goforj/auth/ormauth/internal/account"
 	"github.com/goforj/auth/session"
 )
 

@@ -9,9 +9,9 @@ import (
 
 	"example.com/nativeorm/internal/users"
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/oauth"
 	"github.com/goforj/auth/oauthflow"
+	"github.com/goforj/auth/ormauth"
 	"github.com/goforj/auth/session"
 	"goforj.dev/orm"
 )
@@ -31,7 +31,7 @@ func TestCustomProject(t *testing.T) {
 	blocked := errors.New("membership rejected")
 	reject := true
 	calls := 0
-	store := newStore(db).WithCreateAccount(func(ctx context.Context, tx orm.DB, a authorm.NewAccount) (int64, error) {
+	store := newStore(db).WithCreateAccount(func(ctx context.Context, tx orm.DB, a ormauth.NewAccount) (int64, error) {
 		calls++
 		id, err := users.CreateAccount(ctx, tx, a)
 		if err == nil && reject {

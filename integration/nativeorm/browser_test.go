@@ -11,7 +11,7 @@ import (
 
 	"example.com/nativeorm/app"
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
+	"github.com/goforj/auth/ormauth"
 	"github.com/goforj/auth/session"
 )
 
@@ -27,7 +27,7 @@ func TestBrowser(t *testing.T) {
 	if _, err := store.CreateLocal(t.Context(), auth.PasswordPolicy{}, auth.LocalCredentials{Username: "viewer", Email: "viewer@example.test", Password: password, Active: true}); err != nil {
 		t.Fatal(err)
 	}
-	policy := authorm.BrowserPolicy{
+	policy := ormauth.BrowserPolicy{
 		AccessTTL:     15 * time.Minute,
 		IdleTimeout:   2 * time.Hour,
 		WriteInterval: 5 * time.Minute,

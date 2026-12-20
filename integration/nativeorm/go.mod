@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/go-sql-driver/mysql v1.8.1
 	github.com/goforj/auth v0.0.0
-	github.com/goforj/auth/authorm v0.0.0
+	github.com/goforj/auth/ormauth v0.0.0
 	github.com/jackc/pgx/v5 v5.9.2
 	goforj.dev/orm v0.4.1
 	goforj.dev/sqlite v1.0.0
@@ -38,6 +38,6 @@ require (
 
 replace (
 	github.com/goforj/auth => ../..
-	github.com/goforj/auth/authorm => ../../authorm
+	github.com/goforj/auth/ormauth => ../../ormauth
 	github.com/goforj/auth/session/ormsession => ../../session/ormsession
 )

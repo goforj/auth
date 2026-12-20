@@ -26,7 +26,7 @@ GO
 go get "$root@$base"
 go mod tidy
 go build -mod=readonly .
-drivers="authgorm session/gormsession authsql oauthflow/oauthsql session/ormsession authorm"
+drivers="authgorm session/gormsession authsql oauthflow/oauthsql session/ormsession ormauth"
 set -- "$root@$ref"
 for driver in $drivers; do set -- "$@" "$root/$driver@$ref"; done
 go get "$@"
@@ -35,11 +35,11 @@ cat >native.go <<'GO'
 package upgrade
 
 import (
-    "github.com/goforj/auth/authorm"
+    "github.com/goforj/auth/ormauth"
     "github.com/goforj/auth/session/ormsession"
 )
 
-var _, _ = ormsession.New, authorm.New
+var _, _ = ormsession.New, ormauth.New
 GO
 go mod tidy
 go build -mod=readonly .
@@ -59,6 +59,6 @@ for driver in $drivers; do
     go build -mod=readonly .
     go list -m all > modules
     case "$driver" in
-        authsql|oauthflow/oauthsql|session/ormsession|authorm) if grep '^gorm.io/' modules; then exit 1; fi ;;
+        authsql|oauthflow/oauthsql|session/ormsession|ormauth) if grep '^gorm.io/' modules; then exit 1; fi ;;
     esac
 done

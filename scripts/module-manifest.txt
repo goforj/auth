@@ -3,7 +3,7 @@ published .
 published session/gormsession
 published session/ormsession
 published authgorm
-published authorm
+published ormauth
 published authsql
 published oauthflow/oauthsql
 tooling examples

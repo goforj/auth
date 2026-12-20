@@ -1,5 +1,5 @@
-// Package authorm binds GoForj auth to native goforj.dev/orm transactions.
-package authorm
+// Package ormauth binds GoForj auth to native goforj.dev/orm transactions.
+package ormauth
 
 import (
 	"context"
@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm/internal/account"
 	"github.com/goforj/auth/internal/owners"
+	"github.com/goforj/auth/ormauth/internal/account"
 	"github.com/goforj/auth/session"
 	"github.com/goforj/auth/session/ormsession"
 	"goforj.dev/orm"
@@ -31,7 +31,7 @@ func New(db orm.DB, dialect orm.Dialect) *Store {
 	case orm.SQLite, orm.MySQL, orm.Postgres:
 		return &Store{db: db.Primary(), dialect: dialect, insert: CreateAccount}
 	default:
-		panic("authorm: unknown dialect")
+		panic("ormauth: unknown dialect")
 	}
 }
 

@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/authweb"
 	"github.com/goforj/auth/oauth"
 	"github.com/goforj/auth/oauthflow"
+	"github.com/goforj/auth/ormauth"
 	"github.com/goforj/auth/session"
 )
 
@@ -130,7 +130,7 @@ func oauthSite(t *testing.T) string {
 		cookies.Write(w, pair)
 		http.Redirect(w, r, "/me", http.StatusSeeOther)
 	})
-	browser := newStore(db).Browser(key, authorm.BrowserPolicy{})
+	browser := newStore(db).Browser(key, ormauth.BrowserPolicy{})
 	protect := authweb.Protect(cookies, browser.Authenticate, func(r *http.Request) session.Client {
 		return session.Client{UserAgent: r.UserAgent()}
 	})

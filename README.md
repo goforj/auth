@@ -27,9 +27,11 @@ Keep your account model, migrations, and signup rules. Auth handles password che
 Pass your App's existing `orm.DB` and its dialect to the [native store](integration/nativeorm/README.md). Check the [required schema](integration/nativeorm/README.md#prepare-the-schema) before using the store with an existing App.
 
 ```go
-store := authorm.New(db, orm.SQLite)
+store := ormauth.New(db, orm.SQLite)
 browser := auth.NewBrowser(store, signer)
 ```
+
+The native adapters use distinct package names: `ormauth` for authentication and `ormsession` for sessions. Your App can pass the same `orm.DB` transaction to authentication and authorization adapters. Auth has no dependency on an authorization library.
 
 [Run the browser example](integration/nativeorm/browser_test.go) or [enroll an account in an App transaction](integration/nativeorm/transaction_test.go).
 
@@ -200,7 +202,7 @@ Use Go 1.25 or later. Choose the command for your App. Each driver brings in the
 | App | Install |
 | --- | --- |
 | Custom storage or handler tests | `go get github.com/goforj/auth` |
-| GoForj ORM with Go 1.27 or later | `go get github.com/goforj/auth/authorm` |
+| GoForj ORM with Go 1.27 or later | `go get github.com/goforj/auth/ormauth` |
 | GORM | `go get github.com/goforj/auth/authgorm` |
 | PostgreSQL with `database/sql` | `go get github.com/goforj/auth/authsql` |
 | PostgreSQL with provider sign-in | `go get github.com/goforj/auth/oauthflow/oauthsql` |

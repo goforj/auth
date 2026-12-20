@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/goforj/auth"
-	"github.com/goforj/auth/authorm"
+	"github.com/goforj/auth/ormauth"
 	"goforj.dev/orm"
 )
 
@@ -37,8 +37,8 @@ func TestStaffLifecycle(t *testing.T) {
 	accounts := newStore(db)
 
 	in := auth.LocalCredentials{Username: "taylor", Email: "taylor@example.test", Password: "Secret-original", Active: true}
-	if id, err := accounts.WithCreateAccount(func(ctx context.Context, tx orm.DB, a authorm.NewAccount) (int64, error) {
-		_, err := authorm.CreateAccount(ctx, tx, a)
+	if id, err := accounts.WithCreateAccount(func(ctx context.Context, tx orm.DB, a ormauth.NewAccount) (int64, error) {
+		_, err := ormauth.CreateAccount(ctx, tx, a)
 		return 0, err
 	}).CreateLocal(ctx, policy, in); id != 0 || !errors.Is(err, auth.ErrInvalidAccountID) {
 		t.Fatalf("invalid registration: %v", err)
