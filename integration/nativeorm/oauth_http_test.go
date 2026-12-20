@@ -143,7 +143,6 @@ func oauthSite(t *testing.T) string {
 			http.Error(w, "identity mismatch", 500)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, id)
 	})))
 	site.Start()
@@ -151,9 +150,9 @@ func oauthSite(t *testing.T) string {
 	return site.URL
 }
 
-// TestOAuthBrowser signs in from two independent cookie jars so a stale session
+// TestOAuthHTTP signs in from two independent cookie jars so a stale session
 // cannot hide a broken return visit or a second account for the same subject.
-func TestOAuthBrowser(t *testing.T) {
+func TestOAuthHTTP(t *testing.T) {
 	site := oauthSite(t)
 	var first int64
 	for range 2 {
