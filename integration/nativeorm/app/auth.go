@@ -5,13 +5,13 @@ import (
 	"net"
 	"net/http"
 
-	"github.com/goforj/auth"
+	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/authweb"
 	"github.com/goforj/auth/session"
 )
 
 // Routes uses loopback cookies for the disposable browser test.
-func Routes(browser *auth.Browser) http.Handler {
+func Routes(browser *authorm.Browser) http.Handler {
 	cookies := authweb.Cookies{AllowHTTP: true}
 	protect := authweb.Protect(cookies, browser.Authenticate, client)
 	mux := http.NewServeMux()

@@ -7,10 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/nativeorm/app"
 	"github.com/goforj/auth"
-
+	"github.com/goforj/auth/authorm"
 	"github.com/goforj/auth/session"
 )
 
@@ -26,9 +27,14 @@ func TestBrowser(t *testing.T) {
 	if _, err := store.CreateLocal(t.Context(), auth.PasswordPolicy{}, auth.LocalCredentials{Username: "viewer", Email: "viewer@example.test", Password: password, Active: true}); err != nil {
 		t.Fatal(err)
 	}
-	first := httptest.NewServer(app.Routes(auth.NewBrowser(store, key)))
+	policy := authorm.BrowserPolicy{
+		AccessTTL:     15 * time.Minute,
+		IdleTimeout:   2 * time.Hour,
+		WriteInterval: 5 * time.Minute,
+	}
+	first := httptest.NewServer(app.Routes(store.Browser(key, policy)))
 	defer first.Close()
-	second := httptest.NewServer(app.Routes(auth.NewBrowser(newStore(db), key)))
+	second := httptest.NewServer(app.Routes(newStore(db).Browser(key, policy)))
 	defer second.Close()
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar}

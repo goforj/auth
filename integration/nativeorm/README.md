@@ -16,12 +16,23 @@ Provider sign-in also requires the identity and OAuth state tables and [state bi
 
 ## Use the App's database
 
-Pass the injected `orm.DB` and the dialect used to open it. The dialect controls row locking. The store reads from the writer and retains your ORM policies. Supply an existing `session.AccessTokens` signer to `auth.NewBrowser`.
+Pass the injected `orm.DB` and the dialect used to open it. The dialect controls row locking. The store reads from the writer and retains your ORM policies. Pass the App's `session.AccessTokens` signer and the same policy to every instance.
 
 ```go
 store := authorm.New(db, orm.SQLite)
-browser := auth.NewBrowser(store, signer)
+browser := store.Browser(signer, authorm.BrowserPolicy{
+	AccessTTL:     15 * time.Minute,
+	IdleTimeout:   2 * time.Hour,
+	WriteInterval: 5 * time.Minute,
+})
+handler := app.Routes(browser)
 ```
+
+The [HTTP example](app/auth.go) calls `browser.Authenticate` on protected requests. It checks the session and account on the primary database. When access expires, a current refresh cookie can renew access. An explicit call to `browser.Refresh` rotates the cookie.
+
+The idle timeout starts at the last persisted activity. Coalescing writes can end an idle session up to one write interval early. Set `WriteInterval` to zero to record every request. Use `OnChange` to invalidate cached session data after a write. When you supply a transaction, wait for its outer commit before publishing cookies or invalidating shared caches.
+
+The [activity test](activity_test.go) shows how to opt into a short `RotationGrace` for concurrent requests. A request with the preceding cookie from the same client can receive access during that window. It cannot rotate again or overwrite the new refresh cookie. The default is zero.
 
 Use the store from a trusted registration service after applying the App's signup rules. Here `input` is an `auth.LocalCredentials` value and `policy` is the App's password policy.
 
