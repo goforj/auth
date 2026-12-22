@@ -3,8 +3,8 @@ module github.com/goforj/auth/authgorm
 go 1.25.0
 
 require (
-	github.com/goforj/auth v0.0.0-20261220070224-f9a6d6803e32
-	github.com/goforj/auth/session/gormsession v0.0.0-20261220070224-f9a6d6803e32
+	github.com/goforj/auth v0.0.0-20261222061203-76c51b550570
+	github.com/goforj/auth/session/gormsession v0.0.0-20261222061203-76c51b550570
 	golang.org/x/crypto v0.33.0
 	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.2

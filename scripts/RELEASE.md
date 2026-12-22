@@ -4,7 +4,7 @@ The [manifest](module-manifest.txt) lists the modules that ship together. The ex
 
 ## Before the first release
 
-The driver manifests pin `f9a6d6803e32`, which includes the native authentication and session drivers. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
+The driver manifests pin `76c51b550570`, which includes the native authentication and session drivers. Preserve that commit in the merge history until the pins point to published module versions. Squashing the branch and deleting it could leave those pseudo-versions unreachable.
 
 ## Native adapter name
 

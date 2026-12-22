@@ -7,20 +7,20 @@ Use `authapp` with Go 1.27 or later when your GoForj App needs account routes, o
 Pass the default database, session cache, mail manager and logger from the same App. The database dialect must match the connection.
 
 ```go
-service := authapp.NewService(
-    db,
-    sessionCache,
-    authapp.NewOAuthProviders(),
-    authapp.NewAuthDelivery(mailManager),
-    logger,
-    authapp.Options{Dialect: orm.SQLite},
-)
+service := authapp.New(authapp.Config{
+    DB:        db,
+    Cache:     sessionCache,
+    Providers: authapp.NewOAuthProviders(),
+    Delivery:  authapp.NewAuthDelivery(mailManager),
+    Logger:    logger,
+    Options:   authapp.Options{Dialect: orm.SQLite},
+})
 api := routes.Group("/api/v1")
 api.Mount(authapp.NewController(service).Routes())
 api.With(service.RequireAuth).Mount(projectController.Routes())
 ```
 
-In a protected handler, call `auth.FromContext(r.Context())` for the account ID and session ID. Use the account ID to load Project fields and apply authorization rules. Pass `&authapp.OAuthProviders{}` for local sign-in only. Set `APP_URL` to the public origin for OAuth. Apps that share a database should set distinct `Options.AppID` values and supply their own `Options.CallbackURI` functions.
+In a protected handler, call `auth.FromContext(r.Context())` for the account ID and session ID. Use the account ID to load Project fields and apply authorization rules. Omit `Providers` for local sign-in only. To offer just Google, set `Providers` to `(&authapp.OAuthProviders{}).With(authapp.NewGoogleProvider())`. Set `APP_URL` to the public origin for OAuth. Apps that share a database should set distinct `Options.AppID` values and supply their own `Options.CallbackURI` functions.
 
 ## Customize the account
 

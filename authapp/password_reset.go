@@ -1,7 +1,6 @@
 package authapp
 
 import (
-	"context"
 	"time"
 )
 
@@ -24,30 +23,4 @@ type PasswordResetToken struct {
 // TableName returns the database table name for password reset grants.
 func (*PasswordResetToken) TableName() string {
 	return "auth_password_resets"
-}
-
-// resetsSave inserts or updates a password reset row.
-func (s *Service) resetsSave(ctx context.Context, reset *PasswordResetToken) error {
-	now := time.Now().UTC()
-	if reset.CreatedAt.IsZero() {
-		reset.CreatedAt = now
-	}
-	reset.UpdatedAt = now
-	return s.db.Query[PasswordResetToken]().Save(ctx, reset)
-}
-
-// resetsActiveByTokenHash loads an unused, unexpired password reset grant by token hash.
-func (s *Service) resetsActiveByTokenHash(ctx context.Context, tokenHash string, now time.Time) (*PasswordResetToken, error) {
-	conn := s.db.Query[PasswordResetToken]()
-	reset, err := conn.
-		Filter(
-			PasswordResetTokens().TokenHash.Eq(tokenHash),
-			PasswordResetTokens().UsedAt.IsNull(),
-			PasswordResetTokens().ExpiresAt.Gt(now.UTC()),
-		).
-		First(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &reset, nil
 }

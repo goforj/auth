@@ -2,11 +2,11 @@ package authapp
 
 import (
 	"context"
+	"database/sql"
 	"strconv"
 	"strings"
 	"time"
 
-	"database/sql"
 	"goforj.dev/cache"
 	"goforj.dev/orm"
 	"goforj.dev/str/v3"
@@ -86,16 +86,6 @@ type cachedSecurityUser struct {
 	Active bool  `json:"active"`
 }
 
-// usersByID loads a user by primary key.
-func (s *Service) usersByID(ctx context.Context, id int64) (*User, error) {
-	if s.cache != nil {
-		if snapshot, ok, err := cache.Get[cachedUser](ctx, s.cache, cacheUserKey(id)); err == nil && ok {
-			return hydrateUser(snapshot), nil
-		}
-	}
-	return s.usersByIDFresh(ctx, id)
-}
-
 // usersByIDProfile loads a user profile payload suitable for cached request-auth reads.
 func (s *Service) usersByIDProfile(ctx context.Context, id int64) (*User, error) {
 	if s.cache != nil {
@@ -130,27 +120,6 @@ func (s *Service) usersByIDProfileFresh(ctx context.Context, id int64) (*User, e
 	return user, nil
 }
 
-// usersActive reports the current account active flag without hydrating the full user row.
-func (s *Service) usersActive(ctx context.Context, id int64) (bool, error) {
-	if s.cache != nil {
-		if snapshot, ok, err := cache.Get[cachedSecurityUser](ctx, s.cache, cacheUserSecurityKey(id)); err == nil && ok {
-			return snapshot.Active, nil
-		}
-	}
-	return s.usersActiveFresh(ctx, id)
-}
-
-// usersActiveFresh reports the current account active flag directly from the database.
-func (s *Service) usersActiveFresh(ctx context.Context, id int64) (bool, error) {
-	snapshot, err := s.db.Query[User]().WhereID(id).Report[cachedSecurityUser]().First(ctx)
-	if err != nil {
-		return false, err
-	}
-	user := &User{ID: snapshot.ID, Active: snapshot.Active}
-	s.usersCacheSecurityUser(ctx, user)
-	return user.Active, nil
-}
-
 // usersByLogin resolves a user by normalized username or email.
 func (s *Service) usersByLogin(ctx context.Context, login string) (*User, error) {
 	conn := s.db.Query[User]()
@@ -183,64 +152,24 @@ func (s *Service) usersByEmail(ctx context.Context, email string) (*User, error)
 	return &user, nil
 }
 
-// usersCreate inserts a new user row.
-func (s *Service) usersCreate(ctx context.Context, user *User) error {
-	conn := s.db.Query[User]()
-	now := time.Now().UTC()
-	user.Username = strings.TrimSpace(user.Username)
-	user.Email = strings.TrimSpace(user.Email)
-	user.DisplayName = strings.TrimSpace(user.DisplayName)
-	user.AvatarURL = strings.TrimSpace(user.AvatarURL)
-	user.Timezone = strings.TrimSpace(user.Timezone)
-	user.Locale = strings.TrimSpace(user.Locale)
-	user.CreatedAt = now
-	user.UpdatedAt = now
-	if err := conn.Insert(ctx, user); err != nil {
-		return err
+// requestProfile returns current activity to the caller while the cached
+// timestamp tracks the last database write. Advancing it on every hit would
+// postpone persistence indefinitely under steady traffic.
+func (s *Service) requestProfile(ctx context.Context, id int64, seen time.Time, renewed bool) (*User, error) {
+	user, err := s.usersByIDProfile(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	s.usersCacheUser(ctx, user)
-	s.usersCacheProfileUser(ctx, user)
-	s.usersCacheSecurityUser(ctx, user)
-	return nil
-}
-
-// usersSave updates an existing user row.
-func (s *Service) usersSave(ctx context.Context, user *User) error {
-	user.Username = strings.TrimSpace(user.Username)
-	user.Email = strings.TrimSpace(user.Email)
-	user.DisplayName = strings.TrimSpace(user.DisplayName)
-	user.AvatarURL = strings.TrimSpace(user.AvatarURL)
-	user.Timezone = strings.TrimSpace(user.Timezone)
-	user.Locale = strings.TrimSpace(user.Locale)
-	user.UpdatedAt = time.Now().UTC()
-	if err := s.db.Query[User]().Save(ctx, user); err != nil {
-		return err
+	user.Active = true
+	persist := renewed || user.LastSeenAt == nil || seen.Sub(*user.LastSeenAt) >= lastSeenWriteInterval
+	user.LastSeenAt = &seen
+	if persist {
+		if err := s.usersPersistLastSeen(ctx, id, seen); err != nil {
+			return nil, err
+		}
+		s.usersCacheProfileUser(ctx, user)
 	}
-	s.usersCacheUser(ctx, user)
-	s.usersCacheProfileUser(ctx, user)
-	s.usersCacheSecurityUser(ctx, user)
-	return nil
-}
-
-// usersTouchLastSeen updates the cached last_seen_at for a user without forcing a database write.
-func (s *Service) usersTouchLastSeen(ctx context.Context, user *User, seenAt time.Time) {
-	if user == nil {
-		return
-	}
-	seenAt = seenAt.UTC()
-	user.LastSeenAt = &seenAt
-	s.usersCacheUser(ctx, user)
-	s.usersCacheProfileUser(ctx, user)
-}
-
-// usersTouchProfileLastSeen updates only the cached profile user's last_seen_at.
-func (s *Service) usersTouchProfileLastSeen(ctx context.Context, user *User, seenAt time.Time) {
-	if user == nil {
-		return
-	}
-	seenAt = seenAt.UTC()
-	user.LastSeenAt = &seenAt
-	s.usersCacheProfileUser(ctx, user)
+	return user, nil
 }
 
 // usersPersistLastSeen writes only the user activity timestamp columns.

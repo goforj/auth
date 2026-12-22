@@ -481,17 +481,21 @@ func (c *Controller) Login(r web.Context) error {
 func (c *Controller) Refresh(r web.Context) error {
 	user, _, err := c.auth.RefreshSession(r)
 	if err != nil {
-		// A failed refresh should not proactively clear browser cookies.
-		// Concurrent stale refresh attempts can legitimately fail after a
-		// separate request has already rotated the refresh token. Clearing
-		// cookies here would let one losing refresh race wipe an otherwise
-		// still-valid browser session.
-		return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		return requestAuthError(r, err)
 	}
 	return r.JSON(http.StatusOK, map[string]any{
 		"ok":   true,
 		"user": sanitizeUser(user),
 	})
+}
+
+// requestAuthError leaves cookies untouched because a concurrent request may
+// already have renewed them. Only a rejected session requires a new login.
+func requestAuthError(r web.Context, err error) error {
+	if errors.Is(err, ErrUnauthorized) {
+		return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+	}
+	return r.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "error": "authentication unavailable"})
 }
 
 // Logout revokes the current session when present and clears auth cookies.

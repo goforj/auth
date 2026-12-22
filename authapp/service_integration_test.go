@@ -24,9 +24,9 @@ import (
 	"goforj.dev/cache"
 	"goforj.dev/env/v3"
 	"goforj.dev/orm"
-	_ "modernc.org/sqlite"
 	"goforj.dev/web"
 	"goforj.dev/web/webtest"
+	_ "modernc.org/sqlite"
 )
 
 // schema contains the stock tables after the additive migrations.
@@ -3820,7 +3820,13 @@ type authIntegrationUserInput struct {
 }
 
 // testService uses an isolated database even if a production DSN is configured.
-func testService(t *testing.T, migrate bool) *Service {
+func testService(t testing.TB, migrate bool) *Service {
+	svc, _ := fixtureService(t, migrate, orm.Hooks{})
+	return svc
+}
+
+// fixtureService exposes the isolated pool for outage tests and query measurements.
+func fixtureService(t testing.TB, migrate bool, hooks orm.Hooks) (*Service, *sql.DB) {
 	t.Helper()
 	t.Setenv("APP_ENV", "local")
 	t.Setenv("AUTH_COOKIE_SECURE", "false")
@@ -3836,8 +3842,8 @@ func testService(t *testing.T, migrate bool) *Service {
 			t.Fatal(err)
 		}
 	}
-	db := orm.Open(pool, orm.Config{Dialect: orm.SQLite})
-	return NewService(db, cache.NewMemory(), NewOAuthProviders(), NewLogDelivery(silentLogger{}), silentLogger{}, Options{Dialect: orm.SQLite})
+	db := orm.Open(pool, orm.Config{Dialect: orm.SQLite, Hooks: hooks})
+	return NewService(db, cache.NewMemory(), NewOAuthProviders(), NewLogDelivery(silentLogger{}), silentLogger{}, Options{Dialect: orm.SQLite}), pool
 }
 
 // newAuthIntegrationHarness exercises controller and service calls against one database.
@@ -3899,7 +3905,7 @@ func timesEqualPtr(stored, expected *time.Time) bool {
 }
 
 // createUser supports create user in the account workflow.
-func (h authIntegrationHarness) createUser(t *testing.T, input authIntegrationUserInput) *User {
+func (h authIntegrationHarness) createUser(t testing.TB, input authIntegrationUserInput) *User {
 	t.Helper()
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)

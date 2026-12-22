@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"goforj.dev/cache"
-	"goforj.dev/orm"
 )
 
 // AuthSession is the server-authoritative session record for refresh-backed auth.
@@ -82,43 +81,6 @@ func (s *Service) sessionsActiveByUserID(ctx context.Context, userID int64, now 
 		return nil, err
 	}
 	return sessions, nil
-}
-
-// sessionsCreate inserts a newly issued session with its application-assigned key.
-func (s *Service) sessionsCreate(ctx context.Context, session *AuthSession) error {
-	now := time.Now().UTC()
-	session.CreatedAt = now
-	session.UpdatedAt = now
-	if err := s.db.Query[AuthSession]().Insert(ctx, session); err != nil {
-		return err
-	}
-	s.sessionsCacheSession(ctx, session)
-	return nil
-}
-
-// sessionsSave updates an existing session without recreating a removed row.
-func (s *Service) sessionsSave(ctx context.Context, session *AuthSession) error {
-	session.UpdatedAt = time.Now().UTC()
-	if err := s.db.Query[AuthSession]().Save(ctx, session); err != nil {
-		return err
-	}
-	s.sessionsCacheSession(ctx, session)
-	return nil
-}
-
-// sessionsRevoke marks a single session as revoked.
-func (s *Service) sessionsRevoke(ctx context.Context, id string, revokedAt time.Time) error {
-	conn := s.db.Query[AuthSession]()
-	if _, err := conn.
-		Filter(
-			AuthSessions().ID.Eq(id),
-			AuthSessions().RevokedAt.IsNull(),
-		).
-		Update(ctx, orm.Changes(AuthSessions().RevokedAt.Set(revokedAt.UTC()), AuthSessions().UpdatedAt.Set(revokedAt.UTC()), AuthSessions().LastSeenAt.Set(revokedAt.UTC()))); err != nil {
-		return err
-	}
-	s.sessionsInvalidateSession(ctx, id)
-	return nil
 }
 
 // sessionsRevokeAllForUser marks every active session for the given user as revoked.

@@ -1,7 +1,6 @@
 package authapp
 
 import (
-	"context"
 	"time"
 )
 
@@ -26,31 +25,4 @@ type OAuthStateToken struct {
 // TableName returns the database table name for OAuth state rows.
 func (*OAuthStateToken) TableName() string {
 	return "auth_oauth_states"
-}
-
-// oauthStatesSave inserts or updates an OAuth state row.
-func (s *Service) oauthStatesSave(ctx context.Context, state *OAuthStateToken) error {
-	now := time.Now().UTC()
-	if state.CreatedAt.IsZero() {
-		state.CreatedAt = now
-	}
-	state.UpdatedAt = now
-	return s.db.Query[OAuthStateToken]().Save(ctx, state)
-}
-
-// oauthStatesActiveByProviderState loads one unused, unexpired OAuth state row.
-func (s *Service) oauthStatesActiveByProviderState(ctx context.Context, provider, state string, now time.Time) (*OAuthStateToken, error) {
-	conn := s.db.Query[OAuthStateToken]()
-	row, err := conn.
-		Filter(
-			OAuthStateTokens().Provider.Eq(provider),
-			OAuthStateTokens().State.Eq(state),
-			OAuthStateTokens().UsedAt.IsNull(),
-			OAuthStateTokens().ExpiresAt.Gt(now.UTC()),
-		).
-		First(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
 }

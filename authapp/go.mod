@@ -3,8 +3,8 @@ module github.com/goforj/auth/authapp
 go 1.27.0
 
 require (
-	github.com/goforj/auth v0.0.0-20261220070224-f9a6d6803e32
-	github.com/goforj/auth/ormauth v0.0.0-20261220070224-f9a6d6803e32
+	github.com/goforj/auth v0.0.0-20261222061203-76c51b550570
+	github.com/goforj/auth/ormauth v0.0.0-20261222061203-76c51b550570
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/rs/zerolog v1.35.1
 	goforj.dev v0.57.0
@@ -27,7 +27,7 @@ require (
 	github.com/getkin/kin-openapi v0.153.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.8 // indirect
 	github.com/go-openapi/jsonpointer v1.0.0 // indirect
-	github.com/goforj/auth/session/ormsession v0.0.0-20261220070224-f9a6d6803e32 // indirect
+	github.com/goforj/auth/session/ormsession v0.0.0-20261222061203-76c51b550570 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/mux v1.8.1 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect

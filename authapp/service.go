@@ -166,24 +166,42 @@ func NewIsolatedService(
 	return service
 }
 
-// NewService creates the generated auth service.
-func NewService(
-	db orm.DB,
-	cacheStore *cache.Cache,
-	providers *OAuthProviders,
-	delivery Delivery,
-	logger Logger,
-	options Options,
-) *Service {
+// Config supplies the dependencies and policy for one App.
+type Config struct {
+	DB        orm.DB
+	Cache     *cache.Cache
+	Providers *OAuthProviders
+	Delivery  Delivery
+	Logger    Logger
+	Options   Options
+}
 
-	return &Service{
-		db:        db,
-		cache:     cacheStore,
-		providers: providers,
-		delivery:  delivery,
-		logger:    logger,
-		options:   options,
+// New creates a service. Set Options.Dialect to the dialect used to open DB.
+// Omitting Providers selects local sign-in only.
+func New(cfg Config) *Service {
+	if cfg.Providers == nil {
+		cfg.Providers = &OAuthProviders{}
 	}
+	return &Service{
+		db:        cfg.DB,
+		cache:     cfg.Cache,
+		providers: cfg.Providers,
+		delivery:  cfg.Delivery,
+		logger:    cfg.Logger,
+		options:   cfg.Options,
+	}
+}
+
+// NewService supports callers that inject individual dependencies.
+func NewService(db orm.DB, cacheStore *cache.Cache, providers *OAuthProviders, delivery Delivery, logger Logger, options Options) *Service {
+	return New(Config{
+		DB:        db,
+		Cache:     cacheStore,
+		Providers: providers,
+		Delivery:  delivery,
+		Logger:    logger,
+		Options:   options,
+	})
 }
 
 // CurrentUser returns the authenticated user attached by auth middleware.
@@ -197,12 +215,7 @@ func (s *Service) RequireAuth(next web.Handler) web.Handler {
 	return func(r web.Context) error {
 		_, err := s.AuthenticateRequest(r)
 		if err != nil {
-			// Do not clear cookies here. Protected requests can race with a
-			// concurrent refresh flow, especially when a tab resumes and many
-			// requests fan out together. Let the dedicated refresh/logout paths
-			// own cookie invalidation instead of having arbitrary 401 responses
-			// wipe browser auth state.
-			return r.JSON(http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+			return requestAuthError(r, err)
 		}
 		return next(r)
 	}
@@ -736,17 +749,10 @@ func (s *Service) requestSession(r web.Context, rotate bool) (*User, SessionToke
 		}
 		return nil, SessionTokens{}, err
 	}
-	user, err := s.usersByIDProfile(ctx, activity.AccountID)
+	user, err := s.requestProfile(ctx, activity.AccountID, activity.SeenAt, activity.IssuedTokens() != nil)
 	if err != nil {
 		return nil, SessionTokens{}, err
 	}
-	user.Active = true
-	if activity.IssuedTokens() != nil || user.LastSeenAt == nil || activity.SeenAt.Sub(*user.LastSeenAt) >= lastSeenWriteInterval {
-		if err := s.usersPersistLastSeen(ctx, user.ID, activity.SeenAt); err != nil {
-			return nil, SessionTokens{}, err
-		}
-	}
-	s.usersTouchProfileLastSeen(ctx, user, activity.SeenAt)
 	web.BindContext(r, activity.Context(ctx))
 	var tokens SessionTokens
 	if pair := activity.IssuedTokens(); pair != nil {
