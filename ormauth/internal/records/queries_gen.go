@@ -450,3 +450,78 @@ var ormQueryAuthPasswordReset = ormMappingAuthPasswordReset.PrepareQuery[int64, 
 func (AuthPasswordReset) Query(db orm.DB) AuthPasswordResetQuery {
 	return ormQueryAuthPasswordReset(db)
 }
+
+// SessionActivityQuery builds queries for auth_sessions.
+type SessionActivityQuery struct {
+	orm.Bound[SessionActivity, string, SessionActivityQuery]
+}
+
+var ormSessionActivityTable = SessionActivity{}.Columns()
+
+// SessionActivities returns an independent set of typed columns for SessionActivity.
+func SessionActivities() ormSessionActivityColumns { return ormSessionActivityTable }
+
+// ormSessionActivityColumns names scalar fields in scan order.
+type ormSessionActivityColumns struct {
+	ID                orm.TextColumn[SessionActivity, string]
+	UserID            orm.NumberColumn[SessionActivity, int64]
+	ExpiresAt         orm.Column[SessionActivity, time.Time]
+	RevokedAt         orm.NullableColumn[SessionActivity, time.Time]
+	CreatedAt         orm.Column[SessionActivity, time.Time]
+	LastSeenAt        orm.NullableColumn[SessionActivity, time.Time]
+	AbsoluteExpiresAt orm.NullableColumn[SessionActivity, time.Time]
+	IdleTimeoutNS     orm.NumberColumn[SessionActivity, int64]
+}
+
+// Columns returns typed selectors for SessionActivity without opening a session.
+func (SessionActivity) Columns() ormSessionActivityColumns {
+	return ormSessionActivityColumns{
+		ID:                orm.BindTextColumn[SessionActivity, string](&ormMappingSessionActivity, 0),
+		UserID:            orm.BindNumberColumn[SessionActivity, int64](&ormMappingSessionActivity, 1),
+		ExpiresAt:         orm.BindColumn[SessionActivity, time.Time](&ormMappingSessionActivity, 2),
+		RevokedAt:         orm.BindNullableColumn[SessionActivity, time.Time](&ormMappingSessionActivity, 3),
+		CreatedAt:         orm.BindColumn[SessionActivity, time.Time](&ormMappingSessionActivity, 4),
+		LastSeenAt:        orm.BindNullableColumn[SessionActivity, time.Time](&ormMappingSessionActivity, 5),
+		AbsoluteExpiresAt: orm.BindNullableColumn[SessionActivity, time.Time](&ormMappingSessionActivity, 6),
+		IdleTimeoutNS:     orm.BindNumberColumn[SessionActivity, int64](&ormMappingSessionActivity, 7),
+	}
+}
+
+var ormMappingSessionActivity = orm.Model[SessionActivity]{
+	Name: "auth_sessions",
+	Columns: []string{
+		"id", "user_id", "expires_at", "revoked_at", "created_at", "last_seen_at",
+		"absolute_expires_at", "idle_timeout_ns",
+	},
+	InsertColumns: []string{
+		"id", "user_id", "expires_at", "revoked_at", "created_at", "last_seen_at",
+		"absolute_expires_at", "idle_timeout_ns",
+	},
+	Defaults: []string{"created_at", "idle_timeout_ns"},
+	Bind: func(m *SessionActivity, d []any) {
+		d[0] = &m.ID
+		d[1] = &m.UserID
+		d[2] = &m.ExpiresAt
+		d[3] = &m.RevokedAt
+		d[4] = &m.CreatedAt
+		d[5] = &m.LastSeenAt
+		d[6] = &m.AbsoluteExpiresAt
+		d[7] = &m.IdleTimeoutNS
+	},
+	Values: func(m *SessionActivity, d []any) {
+		d[0] = m.ID
+		d[1] = m.UserID
+		d[2] = m.ExpiresAt
+		d[3] = m.RevokedAt
+		d[4] = m.CreatedAt
+		d[5] = m.LastSeenAt
+		d[6] = m.AbsoluteExpiresAt
+		d[7] = m.IdleTimeoutNS
+	},
+}
+
+// ormQuerySessionActivity shares the model binding across sessions.
+var ormQuerySessionActivity = ormMappingSessionActivity.PrepareQuery[string, SessionActivityQuery](nil)
+
+// Query binds SessionActivity to the supplied pool or transaction.
+func (SessionActivity) Query(db orm.DB) SessionActivityQuery { return ormQuerySessionActivity(db) }

@@ -8,6 +8,8 @@ import (
 
 	"github.com/goforj/auth"
 	"github.com/goforj/auth/internal/owners"
+	"github.com/goforj/auth/ormauth/internal/account"
+	"github.com/goforj/auth/ormauth/internal/records"
 	"github.com/goforj/auth/session"
 	"github.com/goforj/auth/session/ormsession"
 	"goforj.dev/orm"
@@ -117,25 +119,66 @@ func (b *Browser) active(ctx context.Context, s *Store, id string, lock bool) (o
 	if err != nil {
 		return row, err
 	}
+	return row, b.checkActivity(row, id)
+}
+
+// checkActivity applies the same expiry checks to projections and locked rows.
+func (b *Browser) checkActivity(row ormsession.Record, id string) error {
 	now := time.Now().UTC()
 	if row.ID != id || row.RevokedAt != nil || !row.ExpiresAt.After(now) || row.IdleTimeoutNS < 0 ||
 		row.AbsoluteExpiresAt == nil && row.IdleTimeoutNS != 0 ||
 		row.AbsoluteExpiresAt != nil && row.ExpiresAt.After(*row.AbsoluteExpiresAt) {
-		return row, auth.ErrBrowserUnauthorized
+		return auth.ErrBrowserUnauthorized
 	}
 	seen := row.CreatedAt
 	if row.LastSeenAt != nil {
 		seen = *row.LastSeenAt
 	}
 	if b.policy.IdleTimeout > 0 && !seen.Add(b.policy.IdleTimeout).After(now) {
-		return row, auth.ErrBrowserUnauthorized
+		return auth.ErrBrowserUnauthorized
 	}
-	return row, nil
+	return nil
+}
+
+// accessState joins the stock owner and session on the primary. Custom
+// directories keep their own lookup so their eligibility rules still run.
+func (b *Browser) accessState(ctx context.Context, id string) (ormsession.Record, string, error) {
+	if b.store.bind != nil {
+		row, err := b.active(ctx, b.store, id, false)
+		return row, "", err
+	}
+	db := b.store.db
+	a, u := records.SessionActivities(), account.Users()
+	type ownerName struct{ Username string }
+	rows, err := db.Query[records.SessionActivity]().
+		Filter(a.ID.Eq(id)).
+		InnerJoinAs[records.SessionActivity, ownerName](
+		ctx, a.UserID,
+		db.Query[account.User]().Filter(u.Active.Eq(true)), u.ID,
+	)
+	if err != nil {
+		return ormsession.Record{}, "", err
+	}
+	if len(rows) != 1 || rows[0].Left.UserID <= 0 {
+		return ormsession.Record{}, "", auth.ErrBrowserUnauthorized
+	}
+	v := rows[0].Left
+	row := ormsession.Record{
+		ID:                v.ID,
+		UserID:            v.UserID,
+		ExpiresAt:         v.ExpiresAt,
+		RevokedAt:         v.RevokedAt,
+		CreatedAt:         v.CreatedAt,
+		LastSeenAt:        v.LastSeenAt,
+		AbsoluteExpiresAt: v.AbsoluteExpiresAt,
+		IdleTimeoutNS:     v.IdleTimeoutNS,
+	}
+	return row, rows[0].Right.Username, b.checkActivity(row, id)
 }
 
 // access keeps ordinary requests read-only until activity needs to be persisted.
 func (b *Browser) access(ctx context.Context, claims session.Access) (Activity, error) {
-	row, err := b.active(ctx, b.store, claims.SessionID, false)
+	row, username, err := b.accessState(ctx, claims.SessionID)
 	if err != nil {
 		return Activity{}, err
 	}
@@ -150,13 +193,16 @@ func (b *Browser) access(ctx context.Context, claims session.Access) (Activity, 
 	if row.LastSeenAt == nil || now.Sub(*row.LastSeenAt) >= interval {
 		return b.change(ctx, row, transition{})
 	}
-	owner, err := owners.Lookup(ctx, b.store.accounts(), row.UserID, false)
-	if err != nil {
-		return Activity{}, err
+	if b.store.bind != nil {
+		owner, err := owners.Lookup(ctx, b.store.accounts(), row.UserID, false)
+		if err != nil {
+			return Activity{}, err
+		}
+		username = owner.Username
 	}
 	return Activity{
 		Principal: auth.Principal{AccountID: row.UserID, SessionID: row.ID},
-		username:  owner.Username,
+		username:  username,
 		SeenAt:    now,
 	}, nil
 }
