@@ -18,9 +18,24 @@
 </p>
 <!-- goforj:navigation:end -->
 
-Keep your account model, migrations, and signup rules. Auth handles password checks, session rotation, recovery, and provider sign-in. Use GORM with SQLite, MySQL, or PostgreSQL, or use PostgreSQL through `database/sql`.
+Keep your account model, migrations, and signup rules. Auth handles password checks, session rotation, recovery, and provider sign-in. Use [GoForj ORM](integration/nativeorm/README.md) or GORM with SQLite, MySQL, or PostgreSQL. PostgreSQL also supports `database/sql`.
 
 ## Quick start
+
+### GoForj ORM
+
+For the complete GoForj HTTP and CLI integration, see [application auth](authapp).
+
+Pass your App's existing `orm.DB` and its dialect to the [native store](integration/nativeorm/README.md). Check the [required schema](integration/nativeorm/README.md#prepare-the-schema) before using the store with an existing App.
+
+```go
+store := ormauth.New(db, orm.SQLite)
+browser := auth.NewBrowser(store, signer)
+```
+
+The native adapters use distinct package names: `ormauth` for authentication and `ormsession` for sessions. Your App can pass the same `orm.DB` transaction to authentication and authorization adapters. Auth has no dependency on an authorization library.
+
+[Run the browser example](integration/nativeorm/browser_test.go) or [enroll an account in an App transaction](integration/nativeorm/transaction_test.go).
 
 <a name="api-web-login-login"></a>
 
@@ -28,7 +43,7 @@ Keep your account model, migrations, and signup rules. Auth handles password che
 
 ### NewBrowser · LoginWithCookies
 
-Use the same [GoForj Web routes](examples/goforj-web/main.go) with either store. Pass `authgorm.New(db)` or `authsql.Postgres(pool)` and your access signer to the router. A successful login sets two cookies and returns the username.
+Use the same [GoForj Web routes](examples/goforj-web/main.go) with GORM or PostgreSQL. Pass `authgorm.New(db)` or `authsql.Postgres(pool)` and your access signer to the router. A successful login sets two cookies and returns the username.
 
 ```go
 browser := auth.NewBrowser(store, signer).WithIdleTimeout(30 * time.Minute)
@@ -189,6 +204,7 @@ Use Go 1.25 or later. Choose the command for your App. Each driver brings in the
 | App | Install |
 | --- | --- |
 | Custom storage or handler tests | `go get github.com/goforj/auth` |
+| GoForj ORM with Go 1.27 or later | `go get github.com/goforj/auth/ormauth` |
 | GORM | `go get github.com/goforj/auth/authgorm` |
 | PostgreSQL with `database/sql` | `go get github.com/goforj/auth/authsql` |
 | PostgreSQL with provider sign-in | `go get github.com/goforj/auth/oauthflow/oauthsql` |

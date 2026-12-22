@@ -1,0 +1,189 @@
+package authapp
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"goforj.dev/cache"
+)
+
+// AuthSession is the server-authoritative session record for refresh-backed auth.
+//
+//orm:columns
+type AuthSession struct {
+	ID               string     `db:"id" json:"id"`
+	UserID           int64      `db:"user_id" json:"user_id"`
+	RefreshTokenHash string     `db:"refresh_token_hash" json:"-"`
+	RefreshRotatedAt *time.Time `db:"refresh_rotated_at" json:"refresh_rotated_at"`
+	ExpiresAt        time.Time  `db:"expires_at" json:"expires_at"`
+	RevokedAt        *time.Time `db:"revoked_at" json:"revoked_at"`
+	LastSeenAt       *time.Time `db:"last_seen_at" json:"last_seen_at"`
+	UserAgent        string     `db:"user_agent" json:"user_agent"`
+	IPAddress        string     `db:"ip_address" json:"ip_address"`
+	CreatedAt        time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt        time.Time  `db:"updated_at" json:"updated_at"`
+	User             *User      `json:"-"`
+}
+
+// TableName returns the database table name for auth sessions.
+func (*AuthSession) TableName() string {
+	return "auth_sessions"
+}
+
+type cachedSession struct {
+	ID               string     `json:"id"`
+	UserID           int64      `json:"user_id"`
+	RefreshTokenHash string     `json:"refresh_token_hash"`
+	RefreshRotatedAt *time.Time `json:"refresh_rotated_at"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	RevokedAt        *time.Time `json:"revoked_at"`
+	LastSeenAt       *time.Time `json:"last_seen_at"`
+	UserAgent        string     `json:"user_agent"`
+	IPAddress        string     `json:"ip_address"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// sessionsByID loads a session by its stable session identifier.
+func (s *Service) sessionsByID(ctx context.Context, id string) (*AuthSession, error) {
+	if s.cache != nil {
+		if snapshot, ok, err := cache.Get[cachedSession](ctx, s.cache, cacheSessionKey(id)); err == nil && ok {
+			return hydrateSession(snapshot), nil
+		}
+	}
+	return s.sessionsByIDFresh(ctx, id)
+}
+
+// sessionsByIDFresh loads a session by its stable session identifier directly from the database.
+func (s *Service) sessionsByIDFresh(ctx context.Context, id string) (*AuthSession, error) {
+	conn := s.db.Primary().Query[AuthSession]()
+	session, err := conn.ByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.sessionsCacheSession(ctx, &session)
+	return &session, nil
+}
+
+// sessionsActiveByUserID lists non-revoked, non-expired sessions for a user.
+func (s *Service) sessionsActiveByUserID(ctx context.Context, userID int64, now time.Time) ([]AuthSession, error) {
+	conn := s.db.Query[AuthSession]()
+	sessions, err := conn.
+		Filter(
+			AuthSessions().UserID.Eq(userID),
+			AuthSessions().RevokedAt.IsNull(),
+			AuthSessions().ExpiresAt.Gt(now.UTC()),
+		).
+		OrderByDesc("created_at").
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return sessions, nil
+}
+
+// sessionsRevokeAllForUser marks every active session for the given user as revoked.
+func (s *Service) sessionsRevokeAllForUser(ctx context.Context, userID int64, revokedAt time.Time) error {
+	return s.sessionsRevokeAllForUserExcept(ctx, userID, "", revokedAt)
+}
+
+// sessionsRevokeAllForUserExcept marks every active session for the user as revoked except one.
+func (s *Service) sessionsRevokeAllForUserExcept(ctx context.Context, userID int64, keepID string, revokedAt time.Time) error {
+	activeSessions, err := s.sessionsActiveByUserID(ctx, userID, revokedAt)
+	if err != nil {
+		return err
+	}
+	if err := s.store().Sessions().RevokeForAccount(ctx, userID, keepID, revokedAt); err != nil {
+		return err
+	}
+	filtered := make([]AuthSession, 0, len(activeSessions))
+	for i := range activeSessions {
+		if activeSessions[i].ID == keepID {
+			continue
+		}
+		filtered = append(filtered, activeSessions[i])
+	}
+	s.sessionsInvalidateSessions(ctx, filtered)
+	return nil
+}
+
+// sessionsCleanupExpired deletes expired session rows and returns the number removed.
+func (s *Service) sessionsCleanupExpired(ctx context.Context, now time.Time) (int64, error) {
+	return s.store().CleanupExpiredSessions(ctx, now, func(ids []string) {
+		keys := make([]string, len(ids))
+		for i, id := range ids {
+			keys[i] = cacheSessionKey(id)
+		}
+		_ = s.cache.DeleteMany(ctx, keys...)
+	})
+}
+
+// cacheSessionKey keeps session snapshots separate from other cache entries.
+func cacheSessionKey(sessionID string) string {
+	return "auth:session:" + strings.TrimSpace(sessionID)
+}
+
+// snapshotSession retains refresh state for internal session validation.
+func snapshotSession(session *AuthSession) cachedSession {
+	return cachedSession{
+		ID:               session.ID,
+		UserID:           session.UserID,
+		RefreshTokenHash: session.RefreshTokenHash,
+		RefreshRotatedAt: session.RefreshRotatedAt,
+		ExpiresAt:        session.ExpiresAt,
+		RevokedAt:        session.RevokedAt,
+		LastSeenAt:       session.LastSeenAt,
+		UserAgent:        session.UserAgent,
+		IPAddress:        session.IPAddress,
+		CreatedAt:        session.CreatedAt,
+		UpdatedAt:        session.UpdatedAt,
+	}
+}
+
+// hydrateSession restores refresh state without exposing its secret hash through JSON.
+func hydrateSession(snapshot cachedSession) *AuthSession {
+	return &AuthSession{
+		ID:               snapshot.ID,
+		UserID:           snapshot.UserID,
+		RefreshTokenHash: snapshot.RefreshTokenHash,
+		RefreshRotatedAt: snapshot.RefreshRotatedAt,
+		ExpiresAt:        snapshot.ExpiresAt,
+		RevokedAt:        snapshot.RevokedAt,
+		LastSeenAt:       snapshot.LastSeenAt,
+		UserAgent:        snapshot.UserAgent,
+		IPAddress:        snapshot.IPAddress,
+		CreatedAt:        snapshot.CreatedAt,
+		UpdatedAt:        snapshot.UpdatedAt,
+	}
+}
+
+// sessionsCacheSession refreshes validation state after successful session persistence.
+func (s *Service) sessionsCacheSession(ctx context.Context, session *AuthSession) {
+	if session == nil || strings.TrimSpace(session.ID) == "" {
+		return
+	}
+	_ = cache.Set(ctx, s.cache, cacheSessionKey(session.ID), snapshotSession(session), authCacheTTL)
+}
+
+// sessionsInvalidateSession prevents revoked state from surviving in the session cache.
+func (s *Service) sessionsInvalidateSession(ctx context.Context, sessionID string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	_ = s.cache.Delete(ctx, cacheSessionKey(sessionID))
+}
+
+// sessionsInvalidateSessions removes cached validation state for every affected session.
+func (s *Service) sessionsInvalidateSessions(ctx context.Context, sessions []AuthSession) {
+	keys := make([]string, 0, len(sessions))
+	for i := range sessions {
+		if id := strings.TrimSpace(sessions[i].ID); id != "" {
+			keys = append(keys, cacheSessionKey(id))
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	_ = s.cache.DeleteMany(ctx, keys...)
+}

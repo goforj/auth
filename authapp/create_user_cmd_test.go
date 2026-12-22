@@ -1,0 +1,116 @@
+package authapp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"goforj.dev/console"
+)
+
+// createUserConsole separates public answers from secret reads so tests catch accidental echoing.
+func createUserConsole(interactive bool, answers string, secrets ...string) (*console.Console, *strings.Builder) {
+	output := new(strings.Builder)
+	terminal := console.New(console.Config{
+		Stdin: strings.NewReader(answers), Stdout: output, Stderr: output, Color: console.ColorNever,
+		InteractiveEnabled: &interactive,
+		ReadSecret: func() (string, error) {
+			if len(secrets) == 0 {
+				return "", io.EOF
+			}
+			answer := secrets[0]
+			secrets = secrets[1:]
+			return answer, nil
+		},
+	})
+	return terminal, output
+}
+
+// TestCreateUserArguments protects scripted creation and positional username handling.
+func TestCreateUserArguments(t *testing.T) {
+	cmd := NewCreateUserCmd(&Service{})
+	cmd.Username, cmd.Email, cmd.Password = "john", "john@example.com", "provided"
+	terminal, out := createUserConsole(false, "")
+	form, err := cmd.userForm(t.Context(), terminal)
+	if err != nil || form.username != cmd.Username || form.email != cmd.Email || form.password != cmd.Password || out.Len() != 0 {
+		t.Fatal("expected complete flag input to bypass the terminal")
+	}
+	cmd.Login = "other"
+	if _, err := cmd.userForm(t.Context(), terminal); err == nil {
+		t.Fatal("accepted competing usernames")
+	}
+	cmd.Username, cmd.Password = "", ""
+	if _, err := cmd.userForm(t.Context(), terminal); err == nil {
+		t.Fatal("accepted incomplete input without a terminal")
+	}
+	secret := strings.Repeat("Ab3!", 4)
+	terminal, out = createUserConsole(true, "", secret, secret)
+	form, err = cmd.userForm(t.Context(), terminal)
+	if err != nil || form.username != "other" || form.password != secret || strings.Contains(out.String(), "Email:") || strings.Contains(out.String(), "Username:") {
+		t.Fatal("expected only password prompts")
+	}
+}
+
+// TestCreateUserPrompts checks validation and confirmation without exposing password values.
+func TestCreateUserPrompts(t *testing.T) {
+	t.Setenv("AUTH_PASSWORD_MIN_LENGTH", "8")
+	secret := " " + strings.Repeat("Ab3!", 3) + " "
+	terminal, out := createUserConsole(true, "\njohn\ninvalid\njohn@example.com\n", " ", "weak", secret, secret+"x", secret, secret)
+	form, err := NewCreateUserCmd(&Service{}).userForm(t.Context(), terminal)
+	if err != nil || form.password != secret || form.username != "john" || form.email != "john@example.com" {
+		t.Fatal("expected confirmed account details")
+	}
+	if strings.Contains(out.String(), strings.TrimSpace(secret)) || strings.Contains(out.String(), "weak") {
+		t.Fatal("secret input appeared in the terminal output")
+	}
+	for _, want := range []string{"Enter an email address.", "Password is required.", "Passwords do not match."} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing prompt feedback %q", want)
+		}
+	}
+}
+
+// TestCreateUserInterrupted prevents incomplete or cancelled prompts from reaching account creation.
+func TestCreateUserInterrupted(t *testing.T) {
+	cmd := NewCreateUserCmd(&Service{})
+	previous := console.Default()
+	t.Cleanup(func() { console.SetDefault(previous) })
+	for _, answers := range []string{"", "john\n", "john\njohn@example.com\n"} {
+		terminal, _ := createUserConsole(true, answers)
+		console.SetDefault(terminal)
+		if err := cmd.Run(t.Context()); !errors.Is(err, io.EOF) {
+			t.Fatalf("expected EOF, got %v", err)
+		}
+	}
+	terminal, _ := createUserConsole(true, "john\njohn@example.com\n", strings.Repeat("Ab3!", 4))
+	console.SetDefault(terminal)
+	if err := cmd.Run(t.Context()); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF at confirmation, got %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := cmd.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+}
+
+// TestAuthModelJSON keeps ORM relationship fields and authentication secrets private.
+func TestAuthModelJSON(t *testing.T) {
+	nested := AuthSession{ID: "nested-session"}
+	user := &User{ID: 1, PasswordHash: "private-password", AuthSessions: []AuthSession{nested}}
+	session := &AuthSession{ID: "public-session", RefreshTokenHash: "private-refresh", User: user}
+	for _, model := range []any{user, session} {
+		payload, err := json.Marshal(model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{"private-password", "private-refresh", "nested-session", "AuthSessions", "\"User\""} {
+			if strings.Contains(string(payload), forbidden) {
+				t.Fatalf("auth JSON exposes %q: %s", forbidden, payload)
+			}
+		}
+	}
+}

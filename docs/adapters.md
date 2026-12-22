@@ -4,6 +4,10 @@ The GORM and PostgreSQL adapters share registration, password login, browser ses
 
 ## Choose a store
 
+For GoForj ORM, follow the [native adapter example](../integration/nativeorm/README.md). It accepts the App's `orm.DB` and uses `store.CreateLocal(ctx, policy, input)` for enrollment.
+
+### GORM and PostgreSQL
+
 Start with the Project’s existing connection. Choose one store and reuse it for the workflows your App needs.
 
 ```go

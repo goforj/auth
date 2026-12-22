@@ -3,7 +3,7 @@ module github.com/goforj/auth/session/ormsession
 go 1.25.0
 
 require (
-	github.com/goforj/auth v0.0.0-20261212064147-95e9d66b67d7
+	github.com/goforj/auth v0.0.0-20261222061203-76c51b550570
 	goforj.dev/orm v0.1.0
 )
 
