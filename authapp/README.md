@@ -16,11 +16,15 @@ service := authapp.New(authapp.Config{
     Options:   authapp.Options{Dialect: orm.SQLite},
 })
 api := routes.Group("/api/v1")
-api.Mount(authapp.NewController(service).Routes())
+controller := authapp.NewController(service)
+api.Mount(controller.LocalRoutes())
+api.Mount(controller.OAuthRoutes())
 api.With(service.RequireAuth).Mount(projectController.Routes())
 ```
 
-In a protected handler, call `auth.FromContext(r.Context())` for the account ID and session ID. Use the account ID to load Project fields and apply authorization rules. Omit `Providers` for local sign-in only. To offer just Google, set `Providers` to `(&authapp.OAuthProviders{}).With(authapp.NewGoogleProvider())`. Set `APP_URL` to the public origin for OAuth. Apps that share a database should set distinct `Options.AppID` values and supply their own `Options.CallbackURI` functions.
+Mount `LocalRoutes()` and `OAuthRoutes()` separately so the API index can see which endpoints the App serves. For local sign-in only, omit both `Providers` and the `OAuthRoutes()` mount. Outside indexed Apps, `controller.Routes()` selects the routes from the provider registry.
+
+In a protected handler, call `auth.FromContext(r.Context())` for the account ID and session ID. Use the account ID to load Project fields and apply authorization rules. To offer just Google, set `Providers` to `(&authapp.OAuthProviders{}).With(authapp.NewGoogleProvider())`. Set `APP_URL` to the public origin for OAuth. Apps that share a database should set distinct `Options.AppID` values and supply their own `Options.CallbackURI` functions.
 
 ## Customize the account
 

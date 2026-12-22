@@ -21,9 +21,18 @@ func NewController(auth *Service) *Controller {
 	return &Controller{auth: auth}
 }
 
-// Routes returns the generated auth routes.
+// Routes includes OAuth endpoints only when the App supplies a registry.
 func (c *Controller) Routes() []web.Route {
-	routes := []web.Route{
+	routes := c.LocalRoutes()
+	if c.auth.providers.providers != nil {
+		routes = append(routes, c.OAuthRoutes()...)
+	}
+	return routes
+}
+
+// LocalRoutes lets an App mount the account routes separately from OAuth.
+func (c *Controller) LocalRoutes() []web.Route {
+	return []web.Route{
 		web.NewRoute(http.MethodPost, "/auth/login", c.Login),
 		web.NewRoute(http.MethodPost, "/auth/register", c.Register),
 		web.NewRoute(http.MethodPost, "/auth/email-verification/request", c.RequestEmailVerification, c.auth.RequireAuth),
@@ -39,15 +48,16 @@ func (c *Controller) Routes() []web.Route {
 		web.NewRoute(http.MethodGet, "/auth/sessions", c.Sessions, c.auth.RequireAuth),
 		web.NewRoute(http.MethodPost, "/auth/sessions/:id/revoke", c.RevokeSession, c.auth.RequireAuth),
 	}
-	if c.auth.providers.providers != nil {
-		routes = append(routes,
-			web.NewRoute(http.MethodGet, "/auth/oauth/:provider/start", c.StartOAuth),
-			web.NewRoute(http.MethodGet, "/auth/oauth/:provider/callback", c.CompleteOAuth),
-			web.NewRoute(http.MethodPost, "/auth/oauth/:provider/callback", c.CompleteOAuth),
-			web.NewRoute(http.MethodGet, "/auth/oauth/:provider/link/start", c.StartOAuthLink, c.auth.RequireAuth),
-		)
+}
+
+// OAuthRoutes lets an OAuth-enabled App mount provider endpoints explicitly.
+func (c *Controller) OAuthRoutes() []web.Route {
+	return []web.Route{
+		web.NewRoute(http.MethodGet, "/auth/oauth/:provider/start", c.StartOAuth),
+		web.NewRoute(http.MethodGet, "/auth/oauth/:provider/callback", c.CompleteOAuth),
+		web.NewRoute(http.MethodPost, "/auth/oauth/:provider/callback", c.CompleteOAuth),
+		web.NewRoute(http.MethodGet, "/auth/oauth/:provider/link/start", c.StartOAuthLink, c.auth.RequireAuth),
 	}
-	return routes
 }
 
 // StartOAuth redirects the browser to the requested OAuth provider.
